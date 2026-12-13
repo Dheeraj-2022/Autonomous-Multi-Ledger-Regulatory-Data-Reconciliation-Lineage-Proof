@@ -54,3 +54,12 @@ single-command recipes that delegate to `tools/*.py`.
 - Make 3.81 compatibility limits Makefile features. Anything non-trivial goes in Python.
 - Upgrading to TypeScript 7 waits for typescript-eslint support. Revisit when the peer range
   allows it.
+
+## Addendum (Task 3): vendored reference data
+
+- `libs/core/src/ledgerproof/core/data/iso4217.csv` is a mechanical transform of the ISO
+  4217 Maintenance Agency (SIX Group) "List One", **published 2026-09-17**, source sha256
+  `33139b438657d1cee116ba737807ea71d19d6de4b90f799a09c56f0cc6a1b0ff` (both recorded in the
+  CSV header). 178 codes: 165 monetary, and 13 with minor unit `N.A.`, which `Money`
+  refuses. Updating it is a deliberate change: re-fetch, re-transform, and bump the expected
+  counts in `test_core_currency.py`.

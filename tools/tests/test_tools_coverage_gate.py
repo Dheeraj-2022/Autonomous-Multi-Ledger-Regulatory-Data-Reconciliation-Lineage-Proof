@@ -83,6 +83,15 @@ def test_strict_only_ignores_total() -> None:
     )
 
 
+def test_main_fails_when_existing_strict_file_is_missing_from_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps(_report({"tools/x.py": _file(10, 10)})), encoding="utf-8")
+    assert coverage_gate.main(["--report", str(path)]) == 1
+    assert "money.py: exists but has no coverage data" in capsys.readouterr().out
+
+
 def test_default_strict_set_names_money_hash_and_oracle_paths() -> None:
     names = {Path(p).name for p in coverage_gate.STRICT_FILES}
     assert {
@@ -95,7 +104,10 @@ def test_default_strict_set_names_money_hash_and_oracle_paths() -> None:
     } <= names
 
 
-def test_main_reads_report_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_reads_report_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(coverage_gate, "STRICT_FILES", ())
     path = tmp_path / "coverage.json"
     path.write_text(json.dumps(_report({"tools/x.py": _file(10, 5)})), encoding="utf-8")
     assert coverage_gate.main(["--report", str(path)]) == 1

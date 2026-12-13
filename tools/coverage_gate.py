@@ -23,6 +23,7 @@ MIN_TOTAL_PERCENT = 90
 STRICT_FILES: tuple[str, ...] = (
     "libs/core/src/ledgerproof/core/money.py",
     "libs/core/src/ledgerproof/core/currency.py",
+    "libs/core/src/ledgerproof/core/decimals.py",
     "libs/core/src/ledgerproof/core/canonical.py",
     "libs/core/src/ledgerproof/core/hashing.py",
     "libs/testing/src/ledgerproof/testing/chaos_generator/fees.py",
@@ -42,11 +43,15 @@ def _summaries(report: Mapping[str, Any]) -> dict[str, Mapping[str, int]]:
 def evaluate(
     report: Mapping[str, Any],
     *,
-    strict: Sequence[str] = STRICT_FILES,
+    strict: Sequence[str] | None = None,
     strict_only: bool = False,
     exists: Callable[[str], bool] = _exists_in_repo,
 ) -> list[str]:
-    """Return human-readable failures (empty list == gate passes)."""
+    """Return human-readable failures (empty list == gate passes).
+
+    ``strict`` defaults to the module-level ``STRICT_FILES`` resolved at call time.
+    """
+    strict = STRICT_FILES if strict is None else strict
     summaries = _summaries(report)
     failures: list[str] = []
     if not strict_only:
