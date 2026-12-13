@@ -1,0 +1,12 @@
+# Normalise all text to LF in the repo and working tree so content hashes
+# (determinism, golden set, RFC 8785 vectors) are identical on Windows and CI.
+* text=auto eol=lf
+
+# Byte-exact artefacts: never EOL-converted, never textually merged.
+*.parquet binary
+*.pdf binary
+*.png binary
+*.eml binary
+*.mt940 binary
+evals/golden/v*/** binary
+libs/core/tests/vectors/** binary
