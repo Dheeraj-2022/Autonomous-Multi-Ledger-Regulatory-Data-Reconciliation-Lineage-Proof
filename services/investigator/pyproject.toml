@@ -1,0 +1,14 @@
+[project]
+name = "ledgerproof-investigator"
+version = "0.1.0"
+description = "Agent investigation service (LangGraph inside Temporal activities). Agent code: must never import DB drivers (I-2). Empty until its layer."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ledgerproof.investigator"

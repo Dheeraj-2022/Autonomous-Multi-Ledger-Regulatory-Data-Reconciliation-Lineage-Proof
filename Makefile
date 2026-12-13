@@ -1,0 +1,69 @@
+# Ledgerproof developer entry points.
+#
+# Portability rule: every recipe line is ONE command (`uv run ...`, `uv ...` or
+# `pnpm ...`) so it runs unchanged under cmd.exe (GnuWin32 make 3.81 on Windows)
+# and sh (GNU make 4.x on CI). All logic lives in tools/*.py. Never use
+# $(CURDIR) or $(MAKE) in recipes: the repo path and make's own path may
+# contain spaces and '&'. Targets whose task has not landed fail with exit 2.
+
+UV := uv run --frozen
+
+.DEFAULT_GOAL := help
+.PHONY: help bootstrap fmt lint typecheck test test-integration test-slow check pull up down nuke generate audit secrets-scan gate-L00
+
+help: ## list targets
+	$(UV) python -m tools.make_help Makefile
+
+bootstrap: ## install Python + JS deps from lockfiles, create local .env
+	uv sync --all-packages --frozen
+	pnpm install --frozen-lockfile
+	$(UV) python -m tools.todo 6
+
+fmt: ## auto-format Python and TypeScript
+	$(UV) ruff format .
+	$(UV) ruff check --fix .
+	$(UV) python -m tools.ts fmt
+
+lint: ## ruff, format check, eslint (+ semgrep, import contracts, compose checks)
+	$(UV) ruff check .
+	$(UV) ruff format --check .
+	$(UV) python -m tools.ts lint
+
+typecheck: ## mypy --strict and tsc --noEmit
+	$(UV) mypy
+	$(UV) python -m tools.ts typecheck
+
+test: ## unit + property tests with coverage gate (no docker needed)
+	$(UV) pytest -m "not integration and not slow" --cov --cov-report=json:coverage.json --cov-report=term
+
+test-integration: ## integration tests against the running stack (needs `make up`)
+	$(UV) python -m tools.todo 6
+
+test-slow: ## long-running scale tests (not part of check)
+	$(UV) pytest -m slow
+
+check: lint typecheck test test-integration ## everything required for "done" (needs `make up`)
+
+pull: ## pull/build all pinned images (prerequisite for `make up`)
+	$(UV) python -m tools.todo 6
+
+up: ## boot the local stack and wait until healthy (< 180 s)
+	$(UV) python -m tools.todo 6
+
+down: ## stop the local stack (keeps volumes)
+	$(UV) python -m tools.todo 6
+
+nuke: ## stop the local stack and delete its volumes
+	$(UV) python -m tools.todo 6
+
+generate: ## chaos dataset: seed 42, 100K rows
+	$(UV) python -m tools.todo 14
+
+audit: ## dependency vulnerability audit (pip-audit + pnpm audit)
+	$(UV) python -m tools.todo 7
+
+secrets-scan: ## gitleaks over full history
+	$(UV) python -m tools.todo 7
+
+gate-L00: ## L00 exit gate; writes out/gates/L00-report.json
+	$(UV) python -m tools.todo 16

@@ -1,0 +1,14 @@
+[project]
+name = "ledgerproof-core"
+version = "0.1.0"
+description = "Ledgerproof kernel: Money, ISO-4217, RFC 8785 canonical JSON, hashing, UUIDv7, Clock, break taxonomy. Zero runtime dependencies."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ledgerproof.core"
