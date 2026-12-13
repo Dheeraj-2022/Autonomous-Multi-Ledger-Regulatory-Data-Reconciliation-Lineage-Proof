@@ -4,7 +4,12 @@ version = "0.1.0"
 description = "Test-only tooling: chaos generator, independent oracle matcher, manifest verifier, golden-set builder. Never imported by services."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "jsonschema>=4.26.0",
+    "ledgerproof-core",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
@@ -12,3 +17,6 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "ledgerproof.testing"
+
+[tool.uv.sources]
+ledgerproof-core = { workspace = true }

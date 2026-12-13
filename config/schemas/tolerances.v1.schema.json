@@ -1,0 +1,52 @@
+{
+  "additionalProperties": false,
+  "description": "Reconciliation tolerances (amendment A4); ADR-0002 defines how each applies.",
+  "properties": {
+    "amount_tolerance_minor_units": {
+      "minimum": 0,
+      "title": "Amount Tolerance Minor Units",
+      "type": "integer"
+    },
+    "config_id": {
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "title": "Config Id",
+      "type": "string"
+    },
+    "fee_tolerance_minor_units": {
+      "minimum": 0,
+      "title": "Fee Tolerance Minor Units",
+      "type": "integer"
+    },
+    "fx_tolerance_bps": {
+      "minimum": 0,
+      "title": "Fx Tolerance Bps",
+      "type": "integer"
+    },
+    "gst_rounding_band_minor_units": {
+      "minimum": 0,
+      "title": "Gst Rounding Band Minor Units",
+      "type": "integer"
+    },
+    "settlement_date_tolerance_bd": {
+      "minimum": 0,
+      "title": "Settlement Date Tolerance Bd",
+      "type": "integer"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "config_id",
+    "version",
+    "fx_tolerance_bps",
+    "amount_tolerance_minor_units",
+    "settlement_date_tolerance_bd",
+    "gst_rounding_band_minor_units",
+    "fee_tolerance_minor_units"
+  ],
+  "title": "TolerancesConfig",
+  "type": "object"
+}

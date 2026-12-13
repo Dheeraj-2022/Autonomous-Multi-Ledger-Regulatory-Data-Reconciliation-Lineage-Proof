@@ -1,0 +1,17 @@
+# Reconciliation tolerances (L00 amendment A4). The oracle (and later the matcher) reads
+# these; ADR-0002 defines exactly how each one is applied. Integers only: basis points,
+# ISO-4217 minor units or business days.
+config_id: recon.tolerances
+version: 1
+
+# A foreign batch is clean if |bank INR - net x mid(value_date)| <= this many bps of the
+# expected INR amount.
+fx_tolerance_bps: 25
+# Exact-match tolerance for amounts compared across ledgers, in minor units.
+amount_tolerance_minor_units: 0
+# Allowed difference between the bank value date and the expected settlement date.
+settlement_date_tolerance_bd: 0
+# A GST difference of at most this many minor units (with the MDR correct) is rounding.
+gst_rounding_band_minor_units: 1
+# Allowed difference between the charged MDR and the rate-card MDR, in minor units.
+fee_tolerance_minor_units: 0

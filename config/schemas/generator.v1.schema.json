@@ -1,0 +1,339 @@
+{
+  "$defs": {
+    "BankSplit": {
+      "additionalProperties": false,
+      "description": "Share of merchants settling to each bank, in basis points (sums to 10000).",
+      "properties": {
+        "A_MT940": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "A Mt940",
+          "type": "integer"
+        },
+        "B_CSV": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "B Csv",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "A_MT940",
+        "B_CSV"
+      ],
+      "title": "BankSplit",
+      "type": "object"
+    },
+    "BreakSubtype": {
+      "description": "The 12 injected break scenarios, spelled exactly as in the L00 brief.",
+      "enum": [
+        "settlement_lag_T+2",
+        "settlement_lag_cross_month",
+        "mdr_rate_change_unannounced",
+        "gst_rounding",
+        "fx_spread_beyond_tolerance",
+        "fx_snapshot_mismatch",
+        "duplicate_gl_posting",
+        "duplicate_bank_line",
+        "missing_gl_leg",
+        "missing_bank_leg",
+        "partial_refund_netted",
+        "unexplained_amount_delta"
+      ],
+      "title": "BreakSubtype",
+      "type": "string"
+    },
+    "CurrencyMix": {
+      "additionalProperties": false,
+      "description": "Share of settlement batches per currency, in basis points (sums to 10000).",
+      "properties": {
+        "AED": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Aed",
+          "type": "integer"
+        },
+        "EUR": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Eur",
+          "type": "integer"
+        },
+        "INR": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Inr",
+          "type": "integer"
+        },
+        "USD": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Usd",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "INR",
+        "USD",
+        "EUR",
+        "AED"
+      ],
+      "title": "CurrencyMix",
+      "type": "object"
+    },
+    "FxStartMid": {
+      "additionalProperties": false,
+      "description": "Opening INR mid rates (6 dp) for the floating currencies.",
+      "properties": {
+        "EUR": {
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "title": "Eur",
+          "type": "string"
+        },
+        "USD": {
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "title": "Usd",
+          "type": "string"
+        }
+      },
+      "required": [
+        "USD",
+        "EUR"
+      ],
+      "title": "FxStartMid",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Every chaos-generator knob (L00 plan section 5.1; amendments A1, A3, A5).",
+  "properties": {
+    "aed_usd_peg": {
+      "pattern": "^[0-9]+(\\.[0-9]+)?$",
+      "title": "Aed Usd Peg",
+      "type": "string"
+    },
+    "bank_split_bps": {
+      "$ref": "#/$defs/BankSplit"
+    },
+    "batch_size_buckets": {
+      "items": {
+        "maxItems": 3,
+        "minItems": 3,
+        "prefixItems": [
+          {
+            "maximum": 2000,
+            "minimum": 50,
+            "type": "integer"
+          },
+          {
+            "maximum": 2000,
+            "minimum": 50,
+            "type": "integer"
+          },
+          {
+            "minimum": 1,
+            "type": "integer"
+          }
+        ],
+        "type": "array"
+      },
+      "title": "Batch Size Buckets",
+      "type": "array"
+    },
+    "config_id": {
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "title": "Config Id",
+      "type": "string"
+    },
+    "currency_mix_bps": {
+      "$ref": "#/$defs/CurrencyMix"
+    },
+    "days": {
+      "maximum": 3660,
+      "minimum": 1,
+      "title": "Days",
+      "type": "integer"
+    },
+    "decoy_fraction": {
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Decoy Fraction",
+      "type": "string"
+    },
+    "deep_fact_fraction": {
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Deep Fact Fraction",
+      "type": "string"
+    },
+    "fx_clean_spread_bps": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "title": "Fx Clean Spread Bps",
+      "type": "array"
+    },
+    "fx_daily_step_bps_max": {
+      "maximum": 500,
+      "minimum": 0,
+      "title": "Fx Daily Step Bps Max",
+      "type": "integer"
+    },
+    "fx_start_mid": {
+      "$ref": "#/$defs/FxStartMid"
+    },
+    "gst_bps": {
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Gst Bps",
+      "type": "integer"
+    },
+    "holidays": {
+      "items": {
+        "format": "date",
+        "type": "string"
+      },
+      "title": "Holidays",
+      "type": "array"
+    },
+    "injection_rate": {
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Injection Rate",
+      "type": "string"
+    },
+    "max_broken_batch_fraction": {
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Max Broken Batch Fraction",
+      "type": "string"
+    },
+    "mdr_bps_range": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "title": "Mdr Bps Range",
+      "type": "array"
+    },
+    "merchants": {
+      "maximum": 9999,
+      "minimum": 1,
+      "title": "Merchants",
+      "type": "integer"
+    },
+    "min_per_subtype": {
+      "minimum": 1,
+      "title": "Min Per Subtype",
+      "type": "integer"
+    },
+    "only_subtypes": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/BreakSubtype"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Only Subtypes"
+    },
+    "prompt_injection_fraction": {
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Prompt Injection Fraction",
+      "type": "string"
+    },
+    "refund_ppm": {
+      "maximum": 1000000,
+      "minimum": 0,
+      "title": "Refund Ppm",
+      "type": "integer"
+    },
+    "scanned_fraction": {
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Scanned Fraction",
+      "type": "string"
+    },
+    "settlement_cycle_bd": {
+      "items": {
+        "maximum": 10,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "title": "Settlement Cycle Bd",
+      "type": "array"
+    },
+    "start_date": {
+      "format": "date",
+      "title": "Start Date",
+      "type": "string"
+    },
+    "statement_buffer_days": {
+      "maximum": 366,
+      "minimum": 7,
+      "title": "Statement Buffer Days",
+      "type": "integer"
+    },
+    "timezone_offset": {
+      "const": "+05:30",
+      "title": "Timezone Offset",
+      "type": "string"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "config_id",
+    "version",
+    "start_date",
+    "days",
+    "statement_buffer_days",
+    "timezone_offset",
+    "holidays",
+    "merchants",
+    "bank_split_bps",
+    "currency_mix_bps",
+    "settlement_cycle_bd",
+    "batch_size_buckets",
+    "mdr_bps_range",
+    "gst_bps",
+    "refund_ppm",
+    "fx_start_mid",
+    "aed_usd_peg",
+    "fx_daily_step_bps_max",
+    "fx_clean_spread_bps",
+    "injection_rate",
+    "min_per_subtype",
+    "max_broken_batch_fraction",
+    "decoy_fraction",
+    "prompt_injection_fraction",
+    "scanned_fraction",
+    "deep_fact_fraction",
+    "only_subtypes"
+  ],
+  "title": "GeneratorConfig",
+  "type": "object"
+}
