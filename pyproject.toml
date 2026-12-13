@@ -54,7 +54,7 @@ target-version = "py312"
 line-length = 100
 src = ["libs/core/src", "libs/testing/src", "libs/mcp_tools/src", "services/*/src", "."]
 # Semgrep rule fixtures intentionally contain violations.
-extend-exclude = ["tools/semgrep/tests"]
+extend-exclude = ["tools/semgrep/rules"]
 
 [tool.ruff.lint]
 select = [
@@ -106,7 +106,7 @@ mypy_path = [
     "services/workflows/src",
 ]
 files = ["libs", "services", "tools"]
-exclude = ["^tools/semgrep/tests/"]
+exclude = ["^tools/semgrep/rules/"]
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
@@ -119,6 +119,7 @@ filterwarnings = ["error"]
 markers = [
     "integration: needs the local stack (`make pull && make up`)",
     "slow: long-running scale tests, not part of `make check`",
+    "docker: needs a running Docker daemon (not the stack)",
 ]
 
 # ---------------------------------------------------------------- coverage

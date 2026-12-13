@@ -1,0 +1,24 @@
+rules:
+  - id: lp-no-skip
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Skipped/xfailed tests are forbidden (CLAUDE.md section 5.6: never weaken, skip, or
+      xfail a test to get green). If a precondition is missing, fail loudly with
+      pytest.fail("<what to run>").
+    paths:
+      include:
+        - "**/tests/**/*.py"
+        - "**/conftest.py"
+        - "lp-no-skip.py"
+    pattern-either:
+      - pattern: pytest.mark.skip
+      - pattern: pytest.mark.skipif
+      - pattern: pytest.mark.xfail
+      - pattern: pytest.skip(...)
+      - pattern: pytest.xfail(...)
+      - pattern: pytest.importorskip(...)
+      - pattern: unittest.skip(...)
+      - pattern: unittest.skipIf(...)
+      - pattern: unittest.skipUnless(...)
+      - pattern: unittest.expectedFailure

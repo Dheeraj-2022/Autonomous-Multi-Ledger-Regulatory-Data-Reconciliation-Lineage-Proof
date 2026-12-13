@@ -24,17 +24,21 @@ fmt: ## auto-format Python and TypeScript
 	$(UV) ruff check --fix .
 	$(UV) python -m tools.ts fmt
 
-lint: ## ruff, format check, eslint (+ semgrep, import contracts, compose checks)
+lint: ## ruff, format, import contracts, semgrep (float-ban, implicit-round, no-skip), eslint
 	$(UV) ruff check .
 	$(UV) ruff format --check .
+	$(UV) lint-imports --no-cache
+	$(UV) python -m tools.semgrep --test
+	$(UV) python -m tools.semgrep
 	$(UV) python -m tools.ts lint
 
 typecheck: ## mypy --strict and tsc --noEmit
 	$(UV) mypy
 	$(UV) python -m tools.ts typecheck
 
-test: ## unit + property tests with coverage gate (no docker needed)
+test: ## unit + property tests, then coverage gate (>= 90%, money/hash/oracle paths 100%)
 	$(UV) pytest -m "not integration and not slow" --cov --cov-report=json:coverage.json --cov-report=term
+	$(UV) python -m tools.coverage_gate --report coverage.json
 
 test-integration: ## integration tests against the running stack (needs `make up`)
 	$(UV) python -m tools.todo 6

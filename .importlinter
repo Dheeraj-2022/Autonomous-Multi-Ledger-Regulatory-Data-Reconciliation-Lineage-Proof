@@ -1,0 +1,86 @@
+; Import contracts (CLAUDE.md I-2 and layering). Run: uv run lint-imports
+; Each contract is proven to bite by tools/tests/test_tools_import_contracts.py.
+; Contracts for modules that do not exist yet are added in the task that creates them
+; (e.g. oracle-independent lands with the oracle).
+
+[importlinter]
+root_packages =
+    ledgerproof.core
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+include_external_packages = True
+
+[importlinter:contract:agents-no-db-drivers]
+name = I-2: agent code never imports a DB / object-store driver (directly or indirectly)
+type = forbidden
+source_modules =
+    ledgerproof.investigator
+forbidden_modules =
+    psycopg
+    psycopg2
+    psycopg_pool
+    asyncpg
+    sqlalchemy
+    duckdb
+    sqlite3
+    pymysql
+    pyodbc
+    redis
+    clickhouse_connect
+    boto3
+    botocore
+    minio
+
+[importlinter:contract:core-is-leaf]
+name = libs/core is the kernel: it imports no other ledgerproof package
+type = forbidden
+source_modules =
+    ledgerproof.core
+forbidden_modules =
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+
+[importlinter:contract:libs-not-services]
+name = libs never import services
+type = forbidden
+source_modules =
+    ledgerproof.core
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+forbidden_modules =
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+
+[importlinter:contract:prod-no-testing]
+name = production code never imports test-only tooling (ledgerproof.testing)
+type = forbidden
+source_modules =
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+forbidden_modules =
+    ledgerproof.testing

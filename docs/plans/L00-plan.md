@@ -136,7 +136,8 @@ infra/helm/README.md                      placeholder (owner: deploy layer)
 evals/golden/     README.md  v1/{golden.jsonl,golden.schema.json,source_run.json}
 evals/redteam/README.md                   placeholder (owner L09; payload labels live in the manifest)
 tools/            __init__.py stack.py dev_env.py check_compose.py semgrep.py gitleaks.py audit.py terraform.py
-                  coverage_gate.py ts.py  gates/l00.py  semgrep/ledgerproof.yml + semgrep/tests/*  tests/
+                  coverage_gate.py ts.py todo.py make_help.py  gates/l00.py
+                  semgrep/rules/<rule>.{yaml,py} (rule + its --test fixture)  tests/
 ```
 
 ---
