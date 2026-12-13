@@ -17,17 +17,18 @@ help: ## list targets
 bootstrap: ## install Python + JS deps from lockfiles, create local .env
 	uv sync --all-packages --frozen
 	pnpm install --frozen-lockfile
-	$(UV) python -m tools.todo 6
+	$(UV) python -m tools.dev_env init
 
 fmt: ## auto-format Python and TypeScript
 	$(UV) ruff format .
 	$(UV) ruff check --fix .
 	$(UV) python -m tools.ts fmt
 
-lint: ## ruff, format, import contracts, semgrep (float-ban, implicit-round, no-skip), eslint
+lint: ## ruff, format, import contracts, compose policy, semgrep (float-ban, implicit-round, no-skip), eslint
 	$(UV) ruff check .
 	$(UV) ruff format --check .
 	$(UV) lint-imports --no-cache
+	$(UV) python -m tools.check_compose
 	$(UV) python -m tools.semgrep --test
 	$(UV) python -m tools.semgrep
 	$(UV) python -m tools.ts lint
@@ -41,7 +42,7 @@ test: ## unit + property tests, then coverage gate (>= 90%, money/hash/oracle pa
 	$(UV) python -m tools.coverage_gate --report coverage.json
 
 test-integration: ## integration tests against the running stack (needs `make up`)
-	$(UV) python -m tools.todo 6
+	$(UV) pytest -m integration
 
 test-slow: ## long-running scale tests (not part of check)
 	$(UV) pytest -m slow
@@ -49,16 +50,16 @@ test-slow: ## long-running scale tests (not part of check)
 check: lint typecheck test test-integration ## everything required for "done" (needs `make up`)
 
 pull: ## pull/build all pinned images (prerequisite for `make up`)
-	$(UV) python -m tools.todo 6
+	$(UV) python -m tools.stack pull
 
 up: ## boot the local stack and wait until healthy (< 180 s)
-	$(UV) python -m tools.todo 6
+	$(UV) python -m tools.stack up --timeout 180
 
 down: ## stop the local stack (keeps volumes)
-	$(UV) python -m tools.todo 6
+	$(UV) python -m tools.stack down
 
 nuke: ## stop the local stack and delete its volumes
-	$(UV) python -m tools.todo 6
+	$(UV) python -m tools.stack down --volumes
 
 generate: ## chaos dataset: seed 42, 100K rows
 	$(UV) python -m tools.todo 14

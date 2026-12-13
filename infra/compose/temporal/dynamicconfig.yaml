@@ -1,0 +1,7 @@
+# Temporal dynamic config for the local stack. Server defaults apply to everything else.
+limit.maxIDLength:
+  - value: 255
+    constraints: {}
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}

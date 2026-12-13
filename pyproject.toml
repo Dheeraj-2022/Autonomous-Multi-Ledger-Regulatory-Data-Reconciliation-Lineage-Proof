@@ -28,6 +28,7 @@ dev = [
     "pypdf>=6.0",
     "types-PyYAML>=6.0",
     "types-jsonschema>=4.25",
+    "pyyaml>=6.0.4",
 ]
 
 [tool.uv]
@@ -105,7 +106,7 @@ mypy_path = [
     "services/api/src",
     "services/workflows/src",
 ]
-files = ["libs", "services", "tools"]
+files = ["libs", "services", "tools", "infra/compose/tests"]
 exclude = ["^tools/semgrep/rules/"]
 
 # ---------------------------------------------------------------- pytest

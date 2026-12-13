@@ -201,7 +201,7 @@ Rules: a batch with a batch-level injection hosts no txn-level injection. A txn 
 |---|---|---|
 | pydantic ≥2 | testing | Typed boundary models for config and golden records (CLAUDE.md §2). |
 | jsonschema | testing | Validates YAML config and golden JSONL against committed JSON Schemas (CLAUDE.md §2). |
-| pyyaml | testing | Parses versioned YAML config (`safe_load` only). |
+| pyyaml | testing, dev | Parses versioned YAML config and, in `tools/check_compose.py`, the compose file (`safe_load` only). |
 | pyarrow | testing | Writes and reads the parquet manifest (spec) with exact `decimal128(38,10)`. |
 | reportlab | testing | PDF evidence (spec-mandated). `invariant=1`, `pageCompression=0`. |
 | pillow | testing | Renders the scanned-image PDF variant (D3). |
@@ -328,6 +328,14 @@ Each task follows TDD: failing tests, then run and see FAIL, then implement, the
 - [ ] Integration tests (`-m integration`; the fixture **fails** with "run `make up`" if the stack is down): every service healthy; `SELECT extversion FROM pg_extension WHERE extname='vector'` returns a row in `ledgerproof`; the `langfuse` DB exists; the Temporal `default` namespace exists; the `ledgerproof-raw` bucket has object-lock enabled; Langfuse health returns 200; an OTLP/HTTP `POST /v1/traces` with an empty resourceSpans body returns 200. Uses only stdlib and `docker compose exec` (no DB driver dependency).
 - [ ] Verify: `make pull && make up` prints `stack healthy in <180s`; `make test-integration` PASS; `make down`.
 - [ ] Commit `feat(infra): pinned local stack with healthchecks and wait-for-healthy tooling`.
+
+**As built (2026-12-13; details and evidence in ADR-0004):**
+- `temporalio/auto-setup` stopped at 1.29.7, so R4's fallback applies: `temporalio/server` 1.32.3, plus a `temporal-schema` one-shot (`admin-tools`, `temporal-sql-tool`) and a `temporal-namespace` one-shot (bounded retry). The Temporal healthcheck is `DescribeNamespace(temporal-system)` over the frontend HTTP API.
+- MinIO's official images were withdrawn (Docker Hub 404, quay.io auth-only). **Owner decision:** use `cgr.dev/chainguard/minio`, digest-pinned. Its image ships `sh` and `mc`, so `mc ready local` and `minio-init` use it; no separate `minio/mc` image.
+- The Postgres init is `01-databases.sh`, not `.sql`: one login role per consumer, with passwords from the environment rather than literals.
+- Langfuse is v3 (3.227.1) per the brief, although v4 exists. Langfuse needed `HOSTNAME=0.0.0.0`, `REDIS_SOCKET_TIMEOUT_MS=0`, and the worker starting after the web container.
+- Measured on three cold cycles (`make nuke` → `make up` → `make test-integration`): healthy in 91.1 s, 82.8 s and 102.8 s, with 8/8 integration tests each. The Temporal namespace one-shot needed its retry every time (registered on attempt 2).
+- One-shots carry the label `ledgerproof.oneshot: "true"`, which both `check_compose` and `stack` read. `make lint` runs `check_compose`. Host ports default to 55432 (Postgres) and 8233 (Temporal UI) to avoid common clashes; `LP_*` overrides are allowed.
 
 ### Task 7: CI workflows, secret scan and dependency audit
 

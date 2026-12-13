@@ -31,6 +31,25 @@ make down          # stop (keeps volumes); `make nuke` also deletes volumes
 
 `make help` lists every target.
 
+## Local stack
+
+Everything binds to `127.0.0.1` only. Ports that commonly clash are moved off their
+defaults, and any port can be overridden by adding an `LP_*` line to
+`infra/compose/.env` (keep the generated secrets).
+
+| Service | URL / address | Override |
+|---|---|---|
+| Postgres 16 + pgvector (DBs `ledgerproof`, `temporal`, `langfuse`) | `127.0.0.1:55432` | `LP_POSTGRES_PORT` |
+| Temporal frontend (gRPC) | `127.0.0.1:7233`, namespace `default` | `LP_TEMPORAL_PORT` |
+| Temporal UI | <http://127.0.0.1:8233> | `LP_TEMPORAL_UI_PORT` |
+| MinIO (S3 API; buckets `langfuse`, `ledgerproof-raw` with object lock) | <http://127.0.0.1:9000> | `LP_MINIO_PORT` |
+| Langfuse v3 | <http://127.0.0.1:3000> | `LP_LANGFUSE_PORT` |
+| OTel Collector (OTLP gRPC / HTTP) | `127.0.0.1:4317` / `127.0.0.1:4318` | `LP_OTLP_GRPC_PORT`, `LP_OTLP_HTTP_PORT` |
+
+Credentials live in the gitignored `infra/compose/.env`, which `tools/dev_env.py` generates
+(the Langfuse login is `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`). Image
+choices and pinning: [ADR-0004](docs/adr/0004-local-stack-and-pinning.md).
+
 ## Layout
 
 See CLAUDE.md §4. Python packages are PEP 420 namespace portions under `ledgerproof.*`
