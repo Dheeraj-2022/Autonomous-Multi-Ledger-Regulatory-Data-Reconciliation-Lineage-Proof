@@ -378,6 +378,12 @@ Variables, each typed and with descriptions and `validation` blocks where meanin
 - [ ] Verify: `uv run python -m tools.terraform validate` reports `Success! The configuration is valid.` for all 5 modules.
 - [ ] Commit `feat(infra): terraform module skeletons (network, postgres, object-store, k8s, kms)`.
 
+**As built (2026-12-13):**
+- Modules live in `infra/terraform/modules/<name>/`. `hashicorp/terraform:1.17.3` is digest-pinned and runs with `--network=none`, the module mounted read-only and `TF_DATA_DIR` in `/tmp`, so nothing is written to the repo.
+- **Addition:** each module has `tests/validation.tftest.hcl`, and `tools.terraform validate` runs `terraform test` after `validate`. `validate` alone never evaluates variable validations, so it could not show that they reject anything. The tests run 28 `plan` runs with valid inputs and with inputs that each rule must reject (`expect_failures`). A mutation test loosens the network CIDR rule and checks that the module's tests fail.
+- Cross-variable rule (Terraform ≥ 1.9): object-store `versioning` cannot be false while `object_lock_enabled` is true. `retention_days` has no default, because retention is a compliance decision. postgres defaults to 35 backup days (minimum 7). `kms_key_id` is required everywhere, so there is no unencrypted option.
+- Outputs are comments listing the planned outputs; they arrive with the resources (owner: the deployment layer).
+
 ### Task 9: Generator config, RNG, calendar and reference data
 
 **Files:** `config/generator/default.v1.yaml`, `config/recon/tolerances.v1.yaml`, `config/schemas/*.schema.json`; `chaos_generator/{config,rng,calendar,reference,fees,ids}.py`. Tests: `test_chaos_config.py`, `test_chaos_rng.py`, `test_chaos_calendar.py`, `test_chaos_reference.py`, `test_chaos_fees.py`.
