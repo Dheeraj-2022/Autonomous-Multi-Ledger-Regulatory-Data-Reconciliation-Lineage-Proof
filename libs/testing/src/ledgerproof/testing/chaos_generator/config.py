@@ -152,6 +152,30 @@ class CurrencyMix(_Frozen):
         return {"INR": self.INR, "USD": self.USD, "EUR": self.EUR, "AED": self.AED}
 
 
+MinorUnits: TypeAlias = Annotated[StrictInt, Field(ge=1)]  # noqa: UP040
+
+
+class GrossRanges(_Frozen):
+    """Gross SALE amount per currency, as an inclusive ``[lo, hi]`` range in minor units."""
+
+    INR: tuple[MinorUnits, MinorUnits]
+    USD: tuple[MinorUnits, MinorUnits]
+    EUR: tuple[MinorUnits, MinorUnits]
+    AED: tuple[MinorUnits, MinorUnits]
+
+    @model_validator(mode="after")
+    def _ordered(self) -> GrossRanges:
+        problems = [
+            f"gross_minor_range.{c}: lo > hi" for c, (lo, hi) in self.ranges().items() if lo > hi
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    def ranges(self) -> dict[str, tuple[int, int]]:
+        return {"INR": self.INR, "USD": self.USD, "EUR": self.EUR, "AED": self.AED}
+
+
 class FxStartMid(_Frozen):
     """Opening INR mid rates (6 dp) for the floating currencies."""
 
@@ -177,6 +201,7 @@ class GeneratorConfig(_Frozen):
     mdr_bps_range: tuple[Bps, Bps]
     gst_bps: Bps
     refund_ppm: Annotated[StrictInt, Field(ge=0, le=1_000_000)]
+    gross_minor_range: GrossRanges
     fx_start_mid: FxStartMid
     aed_usd_peg: PositiveDecimal
     fx_daily_step_bps_max: Annotated[StrictInt, Field(ge=0, le=500)]

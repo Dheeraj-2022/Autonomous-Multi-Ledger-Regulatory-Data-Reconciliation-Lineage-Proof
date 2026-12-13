@@ -42,6 +42,9 @@ batch_size_buckets:
 mdr_bps_range: [150, 250]
 gst_bps: 1800
 refund_ppm: 20000
+# Gross SALE amount per currency, in minor units [lo, hi] (INR 100.00 .. 10,000.00).
+# A refund returns part or all of one earlier sale of the same batch.
+gross_minor_range: {INR: [10000, 1000000], USD: [500, 50000], EUR: [500, 50000], AED: [2000, 200000]}
 
 # Opening INR mid rates (6 dp). AED is derived each day from USD via the AED peg.
 fx_start_mid: {USD: "83.250000", EUR: "90.100000"}

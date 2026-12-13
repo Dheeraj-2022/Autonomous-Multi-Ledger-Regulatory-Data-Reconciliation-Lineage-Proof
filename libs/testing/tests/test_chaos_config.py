@@ -58,6 +58,12 @@ def test_default_generator_config_loads_with_exact_values() -> None:
     assert cfg.mdr_bps_range == (150, 250)
     assert cfg.gst_bps == 1800
     assert cfg.refund_ppm == 20000
+    assert cfg.gross_minor_range.ranges() == {
+        "INR": (10000, 1000000),
+        "USD": (500, 50000),
+        "EUR": (500, 50000),
+        "AED": (2000, 200000),
+    }
     assert cfg.fx_start_mid == FxStartMid(USD=Decimal("83.250000"), EUR=Decimal("90.100000"))
     assert cfg.aed_usd_peg == Decimal("3.6725")
     assert cfg.fx_daily_step_bps_max == 25
@@ -167,6 +173,7 @@ def test_an_invalid_date_is_rejected_by_the_schema(tmp_path: Path) -> None:
         ('  - "2026-03-04"\n', '  - "2026-03-04"\n  - "2026-03-04"\n', "holidays"),
         ("settlement_cycle_bd: [1, 2, 3]", "settlement_cycle_bd: [1, 1]", "settlement_cycle"),
         ("settlement_cycle_bd: [1, 2, 3]", "settlement_cycle_bd: []", "settlement_cycle"),
+        ("USD: [500, 50000]", "USD: [50000, 500]", "gross_minor_range.USD: lo > hi"),
     ],
 )
 def test_cross_field_rules(tmp_path: Path, old: str, new: str, message: str) -> None:
@@ -184,6 +191,7 @@ def test_cross_field_rules(tmp_path: Path, old: str, new: str, message: str) -> 
         ('injection_rate: "0.005"', 'injection_rate: "-0.1"', "injection_rate"),
         ('aed_usd_peg: "3.6725"', 'aed_usd_peg: "0"', "aed_usd_peg"),
         ("merchants: 40", "merchants: 0", "merchants"),
+        ("INR: [10000, 1000000]", "INR: [0, 1000000]", "gross_minor_range"),
         ("gst_bps: 1800", "gst_bps: 10001", "gst_bps"),
         ('timezone_offset: "+05:30"', 'timezone_offset: "+00:00"', "timezone_offset"),
         ("only_subtypes: null", "only_subtypes: [not_a_subtype]", "only_subtypes"),
