@@ -1,8 +1,9 @@
 """Break taxonomy: 7 categories (C-1), 12 injected sub-types, and C-2 precedence.
 
-The sub-type -> (category, key kind) table is the L00 plan section 5.4 / ADR-0002 table.
-Each sub-type maps to exactly one category; the generator injects by sub-type, and the
-matcher and oracle classify by category.
+The sub-type -> (category, key kind) table is ADR-0002 section 5. Each sub-type maps to
+exactly one category; the generator injects by sub-type, and the matcher and oracle
+classify by category. The key kind is the injected one: a fallback finding (ADR-0002
+section 3) can carry the other kind.
 """
 
 from __future__ import annotations

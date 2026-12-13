@@ -1,8 +1,8 @@
 """Break taxonomy constants, checked against the documents they come from.
 
 C-1/C-2 are read from the constitution, the 12 sub-type names from the L00 brief, and the
-sub-type -> (category, key kind) table from the approved plan section 5.4 (ADR-0002 takes
-over as the source in Task 10). Editing either side alone fails here.
+sub-type -> (category, key kind) table and the SQL precedence list from ADR-0002. Editing
+either side alone fails here.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from ledgerproof.core.taxonomy import (
 ROOT = Path(__file__).resolve().parents[3]
 CONSTITUTION = (ROOT / ".claude" / "claude.md").read_text(encoding="utf-8")
 BRIEF = (ROOT / "docs" / "plans" / "L00-spec.md").read_text(encoding="utf-8")
-PLAN = (ROOT / "docs" / "plans" / "L00-plan.md").read_text(encoding="utf-8")
+ADR = (ROOT / "docs" / "adr" / "0002-break-taxonomy-semantics.md").read_text(encoding="utf-8")
 UPPER_SNAKE = re.compile(r"\b[A-Z]+(?:_[A-Z]+)+\b")
 
 
@@ -34,8 +34,8 @@ def clause(label: str, next_label: str) -> str:
     return CONSTITUTION[start : CONSTITUTION.index(f"- {next_label} ", start)]
 
 
-def plan_table() -> dict[str, tuple[str, str]]:
-    section = PLAN[PLAN.index("### 5.4 Break semantics") : PLAN.index("## 6. New dependencies")]
+def adr_table() -> dict[str, tuple[str, str]]:
+    section = ADR[ADR.index("### 5. The 12 sub-types") : ADR.index("**Generator obligations.**")]
     rows: dict[str, tuple[str, str]] = {}
     for line in section.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
@@ -74,13 +74,18 @@ def test_every_category_is_reachable_from_some_subtype() -> None:
     assert set(SUBTYPE_CATEGORY.values()) == set(BreakCategory)
 
 
-def test_mapping_matches_plan_section_5_4() -> None:
-    table = plan_table()
+def test_mapping_matches_adr_0002_section_5() -> None:
+    table = adr_table()
     assert len(table) == 12
     for subtype in BreakSubtype:
         assert (SUBTYPE_CATEGORY[subtype].value, SUBTYPE_KEY_KIND[subtype].value) == (
             table[subtype.value]
         ), subtype
+
+
+def test_adr_0002_reference_sql_ranks_categories_in_c2_order() -> None:
+    ranking = ADR[ADR.index("list_position([") : ADR.index("], category)")]
+    assert re.findall(r"'([A-Z_]+)'", ranking) == [c.value for c in CATEGORY_PRECEDENCE]
 
 
 def test_key_kind_split_is_eight_batch_four_txn() -> None:

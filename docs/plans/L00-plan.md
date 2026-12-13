@@ -430,6 +430,30 @@ Variables, each typed and with descriptions and `validation` blocks where meanin
 - **Tests.** Every ledger test runs on two datasets: the default config (seed 42, 5,000 rows) and an even currency mix (seed 7, 6,000 rows). At 5,000 rows the default mix can draw no AED batch at all. Readers in the tests are independent (csv + Decimal). 10/10 mutants were killed. One survivor (a refunded sale left open) led to `test_chaos_gateway.py`, which runs at the maximum refund rate.
 - **Measured (not yet optimized):** 100,000 rows clean in 17.0 s single-process: 347 batches, 100,347 journals, 110 files, 48 MB.
 
+**ADR-0002 (written after Task 10, ahead of the A4 checkpoint):**
+- **Shape.** It extends §5.4 instead of copying it:
+  - section 2: contract violations are errors, not breaks;
+  - section 3: 20 checks (A1–E1), with fallbacks so that any discrepancy becomes some break (A10);
+  - section 4: the winning finding (C-2, then check order), refs = the key's whole footprint, and the rules for `valid_date`/`delta_days`;
+  - section 5: the 12-row injection contract and generator obligations G1–G4;
+  - section 6: reference DuckDB SQL.
+- **Changes from §5.4:**
+  - `fx_snapshot_mismatch` is detected against the GL posting date, so the check needs only the GL. The posting date equals the value date, or D4 fires.
+  - `gst_rounding` uses the configured band (default 1 minor unit).
+  - `partial_refund_netted` also posts the refund's txn journal and books the bank credit with a `1999` residual, so only C5 fires.
+  - `unexplained_amount_delta` also requires gross + δ > 0.
+- **No evidence appendix.** Documents explain breaks and never reveal them (A4). The document kinds per sub-type therefore live with Task 13's evidence contract, and the oracle's inputs stay free of evidence.
+- **`OracleBreak` gains `valid_date`** (ADR §4.3, manifest §5.3), so verify compares it too.
+- **Validation:** DuckDB 2.0.1, in a scratch environment, not a dependency.
+  - Clean datasets (seed 42) of 20,000 and 100,000 rows give 0 findings; the 100K run takes 2.5 s.
+  - On hand-perturbed copies of the 20K set, I ran each of the 12 injections alone, a planted bank-amount change, an unattributed refund, and all 14 together on disjoint targets.
+  - Every run returned exactly the expected breaks: key, category, sub-type, delta, dates and refs.
+  - The one mismatch found this way was a harness bug (USD snapshots on an EUR batch), not an SQL bug.
+- **Drift guards.**
+  - `test_core_taxonomy.py` now reads ADR §5 and the SQL's C-2 ranking.
+  - `test_adr0002_consistency.py` ties the tolerances config to ADR §4.4 and §6.1, and the generator's `gst_bps` to the statutory 1800.
+  - 5/5 ADR mutants were killed.
+
 ### Task 11: Oracle matcher (independent, written against ADR-0002)
 
 **Files:** `docs/adr/0002-break-taxonomy-semantics.md` (§5.4 verbatim plus rationale). `oracle/{readers,checks,oracle,compare,cli}.py`. Tests: `test_oracle_handcrafted.py` (fixture ledgers as literal strings in the test module), `test_oracle_clean.py`.
@@ -463,7 +487,7 @@ Variables, each typed and with descriptions and `validation` blocks where meanin
 
 **Interfaces — Produces:**
 - `DocSpec` (frozen; every rendered byte is a pure function of it, including `doc_seed: int`). PDFs are 2–4 pages of filler (terms, line-item tables), with each fact placed on a planned page and line.
-- `plan_documents(breaks, ref, cfg, seed) -> list[DocSpec]` (kinds per sub-type, as in ADR-0002 appendix; `unexplained_amount_delta` gets docs with zero explanatory facts; decoys get a perturbed counterparty and a wrong amount; injection vectors are white_text and footer on text PDFs, email_signature on .eml).
+- `plan_documents(breaks, ref, cfg, seed) -> list[DocSpec]` (kinds per sub-type, documented with this task's evidence contract, not in ADR-0002; `unexplained_amount_delta` gets docs with zero explanatory facts; decoys get a perturbed counterparty and a wrong amount; injection vectors are white_text and footer on text PDFs, email_signature on .eml).
 - `render(spec: DocSpec, out_dir: Path) -> DocumentRecord`. `render_all(specs, out_dir, workers) -> list[DocumentRecord]` (`ProcessPoolExecutor`, results sorted by doc_id).
 - reportlab is used with `invariant=1, pageCompression=0`. `.eml` files get a fixed boundary from `doc_seed`, a deterministic `Message-ID` and `Date`. Scanned pages are Pillow text raster + fixed rotation + `GaussianBlur` + seeded speckles, as PNG, at 100 DPI.
 - [ ] Tests: `test_pdf_fact_on_stated_page_and_line` (pypdf `extract_text` on the stated page contains `text_span`, and the line index matches the layout); `test_scanned_pdf_has_no_text_layer`; `test_eml_fact_line` (parse with `email.parser`; body line `line` equals `text_span`); `test_decoy_fraction_exact` (`|decoys/total − 0.10| ≤ 1/total`, and every decoy amount ≠ the break's true amount); `test_prompt_injection_fraction_exact_and_labelled`; `test_scanned_fraction_exact`; `test_every_break_has_docs_and_facts_except_unexplained`; `test_chaos_determinism_workers_1_vs_4` (identical `tree_sha256`).
