@@ -64,3 +64,12 @@ label = "1.5"
 count = 15
 # ok: lp-float-ban
 version_like = "v1.2.3"
+
+
+def es6_prefix(digits):
+    # ok: lp-float-ban
+    return "0." + "0" * 3 + digits
+
+
+# ruleid: lp-float-ban
+interpolated = f"{2.5}"

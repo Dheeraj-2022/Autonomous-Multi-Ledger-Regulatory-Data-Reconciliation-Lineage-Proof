@@ -281,11 +281,11 @@ Each task follows TDD: failing tests, then run and see FAIL, then implement, the
 **Files:** `core/canonical.py`, `core/hashing.py`, `libs/core/tests/vectors/rfc8785/*` (cyberphone/json-canonicalization testdata, Apache-2.0, plus NOTICE). Tests: `test_core_canonical.py`, `test_core_hashing.py`. `docs/adr/0003-canonical-json.md`.
 
 **Interfaces — Produces:**
-- `type CanonicalValue = None | bool | int | str | Decimal | datetime | date | UUID | Enum | Money | Sequence[CanonicalValue] | Mapping[str, CanonicalValue]`
+- `CanonicalValue: TypeAlias = bool | int | str | Decimal | datetime | date | UUID | Enum | Money | Sequence["CanonicalValue"] | Mapping[str, "CanonicalValue"] | None` (a classic `TypeAlias`, not a PEP 695 `type` statement: see ADR-0001 addendum 2). `CANONICAL_FORM_VERSION = "lp-c14n/1"`, `MAX_SAFE_INTEGER = 2**53 - 1`.
 - `canonical_bytes(value: CanonicalValue) -> bytes`. Rejects float, bytes, naive datetime, non-str keys, ints beyond ±(2⁵³−1) and lone surrogates.
 - `canonical_decimal_str(d: Decimal) -> str` (finite only, normalized, no exponent, `-0`→`0`). `canonical_datetime_str(dt: datetime) -> str` (aware → UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`).
 - `jcs_canonicalize(json_text: str | bytes) -> bytes`: full RFC 8785 over raw JSON. It is the only path that accepts JSON numbers as IEEE-754, and it rejects duplicate keys, NaN and Infinity.
-- `CanonicalizationError(ValueError)`. `sha256_hex(data: bytes) -> str`, `sha256_file_hex(path: Path) -> str`.
+- `CanonicalizationError(ValueError)`, `UnsupportedTypeError(CanonicalizationError, TypeError)`. `sha256_hex(data: bytes) -> str` (immutable `bytes` only), `sha256_file_hex(path: str | PathLike[str]) -> str`.
 - [ ] Tests: `test_rfc8785_vector_files` (each `*.in.json` canonicalizes to exactly the `*.out.json` bytes); `test_rfc8785_appendix_b_numbers` (every row of RFC 8785 Appendix B, hex IEEE-754 → expected string, NaN and Infinity raise); `test_rfc8785_key_sort_utf16` (the §3.2.3 example); `test_canonical_rejects_float_anywhere` (Hypothesis recursive structures containing one float); `test_canonical_decimal_value_based` (`1.10`≡`1.1`, `1E+2`→`"100"`, `-0`→`"0"`); `test_canonical_datetime` (naive raises; `+05:30` is converted; always 6 µs digits and `Z`); `test_canonical_int_range`; `test_canonical_lone_surrogate_rejected`; `test_sha256_known` (`""`→`e3b0c442…b855`, `"abc"`→`ba7816bf…15ad`).
 - [ ] Verify: pytest for both files PASS, and coverage for canonical and hashing is 100/100.
 - [ ] Commit `feat(core): RFC 8785 canonical_bytes and sha256 helpers`.

@@ -63,3 +63,20 @@ single-command recipes that delegate to `tools/*.py`.
   CSV header). 178 codes: 165 monetary, and 13 with minor unit `N.A.`, which `Money`
   refuses. Updating it is a deliberate change: re-fetch, re-transform, and bump the expected
   counts in `test_core_currency.py`.
+
+## Addendum 2 (Task 4): no PEP 695 syntax in semgrep-scanned code
+
+- **Finding.** semgrep 1.189 parses any Python file that contains PEP 695 syntax
+  (`type X = ...`, `def f[T]`, `class C[T]`) through a fallback in which string-literal
+  *contents* bind to expression metavariables. In such files `lp-float-ban` flagged `"1.5"`
+  and `"0."` as float literals. Hardening the rule with `pattern-not-inside: "..."` removed
+  those, but also stopped it seeing real floats in f-strings (`f"{2.5}"`). That trades a
+  false positive for a silent false negative. Both behaviours were reproduced in isolated
+  probes.
+- **Decision.** Keep the rule exact on semgrep's primary parser and keep every scanned file
+  on that parser. `tools/tests/test_tools_syntax_guard.py` fails if PEP 695 syntax appears
+  under any semgrep scan target. Use `typing.TypeAlias` (with `# noqa: UP040`) and
+  `TypeVar`/`Generic` instead. The `lp-float-ban` fixture now pins both behaviours (a
+  string containing `"0."` is ok; `f"{2.5}"` is flagged).
+- **Revisit** when a semgrep upgrade parses PEP 695 natively: re-run the probe, then drop
+  the guard and the `UP040` suppressions.
