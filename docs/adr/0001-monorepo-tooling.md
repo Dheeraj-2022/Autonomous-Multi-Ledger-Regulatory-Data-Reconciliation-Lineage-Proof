@@ -80,3 +80,18 @@ single-command recipes that delegate to `tools/*.py`.
   string containing `"0."` is ok; `f"{2.5}"` is flagged).
 - **Revisit** when a semgrep upgrade parses PEP 695 natively: re-run the probe, then drop
   the guard and the `UP040` suppressions.
+
+## Addendum 3 (Task 7): `lint-host` for Windows CI runners
+
+- **Finding.** GitHub's Windows runners run Windows containers only, so the digest-pinned
+  Linux containers behind `make lint` (semgrep, actionlint) cannot start there. The plan's
+  `static` matrix ran `make lint typecheck` on both operating systems.
+- **Decision.** `make lint` is now `lint-host` (ruff, format, import contracts, compose
+  policy, eslint: no containers) followed by the containerised checks (semgrep fixtures,
+  semgrep scan, actionlint). The Windows leg of `static` runs `make lint-host typecheck`;
+  the Linux leg and the `float-ban` job run the containerised checks. Nothing is skipped
+  silently: the matrix names the target per OS, and `tools/tests/test_tools_ci.py` pins
+  that mapping. Developers on Windows with Docker Desktop still run the full `make lint`.
+- **Also.** Both `static` legs check out into a directory named `a b&c`, so CI exercises
+  the space-and-ampersand path risk (plan risk 5) on both operating systems. Runner images
+  are pinned (`ubuntu-24.04`, `windows-2025`), not `*-latest`.

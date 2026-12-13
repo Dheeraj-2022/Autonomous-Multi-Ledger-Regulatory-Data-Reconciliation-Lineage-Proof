@@ -9,7 +9,7 @@
 UV := uv run --frozen
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap fmt lint typecheck test test-integration test-slow check pull up down nuke generate audit secrets-scan gate-L00
+.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-slow check pull up down nuke generate audit secrets-scan gate-L00
 
 help: ## list targets
 	$(UV) python -m tools.make_help Makefile
@@ -24,14 +24,17 @@ fmt: ## auto-format Python and TypeScript
 	$(UV) ruff check --fix .
 	$(UV) python -m tools.ts fmt
 
-lint: ## ruff, format, import contracts, compose policy, semgrep (float-ban, implicit-round, no-skip), eslint
+lint-host: ## lint without containers: ruff, format, import contracts, compose policy, eslint
 	$(UV) ruff check .
 	$(UV) ruff format --check .
 	$(UV) lint-imports --no-cache
 	$(UV) python -m tools.check_compose
+	$(UV) python -m tools.ts lint
+
+lint: lint-host ## lint-host + containerised semgrep (float-ban, implicit-round, no-skip) and actionlint
 	$(UV) python -m tools.semgrep --test
 	$(UV) python -m tools.semgrep
-	$(UV) python -m tools.ts lint
+	$(UV) python -m tools.actionlint
 
 typecheck: ## mypy --strict and tsc --noEmit
 	$(UV) mypy
@@ -64,11 +67,11 @@ nuke: ## stop the local stack and delete its volumes
 generate: ## chaos dataset: seed 42, 100K rows
 	$(UV) python -m tools.todo 14
 
-audit: ## dependency vulnerability audit (pip-audit + pnpm audit)
-	$(UV) python -m tools.todo 7
+audit: ## dependency vulnerability audit (pip-audit over the hashed lock export + pnpm audit)
+	$(UV) python -m tools.audit
 
-secrets-scan: ## gitleaks over full history
-	$(UV) python -m tools.todo 7
+secrets-scan: ## gitleaks over the full git history (pinned, offline container, redacted)
+	$(UV) python -m tools.gitleaks
 
 gate-L00: ## L00 exit gate; writes out/gates/L00-report.json
 	$(UV) python -m tools.todo 16

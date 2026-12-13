@@ -25,6 +25,8 @@ make bootstrap     # uv sync --frozen, pnpm install --frozen-lockfile, local sec
 make pull          # REQUIRED before `make up`: pulls/builds every pinned image (not counted in the 3-min budget)
 make up            # boots the stack and waits until every service is healthy (< 180 s)
 make check         # lint, typecheck, unit + property + integration tests, coverage gates
+make audit         # known-vulnerability audit of the Python and JS lockfiles
+make secrets-scan  # gitleaks over the full git history (findings are redacted)
 make gate-L00      # the Layer 0 exit gate (also checks that `make pull` was done)
 make down          # stop (keeps volumes); `make nuke` also deletes volumes
 ```

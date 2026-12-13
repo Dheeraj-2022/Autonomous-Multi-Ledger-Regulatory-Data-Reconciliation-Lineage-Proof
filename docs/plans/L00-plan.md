@@ -356,6 +356,14 @@ Jobs (all with `permissions: contents: read`, a concurrency group, and actions p
 - [ ] Verify: `make audit` exit 0; `make secrets-scan` reports "no leaks found"; `actionlint` via pinned container passes on `ci.yml`.
 - [ ] Commit `ci: lint/type/test/float-ban/import/secret/audit/terraform/gate jobs`.
 
+**As built (2026-12-13):**
+- Windows runners cannot run Linux containers, so `make lint` = `lint-host` (no containers) + semgrep + actionlint. The Windows `static` leg runs `make lint-host typecheck` (ADR-0001 addendum 3). Both legs check out into `a b&c`. Runners are pinned (`ubuntu-24.04`, `windows-2025`); make on Windows is `choco install make --version=4.4.1`.
+- Actions (tag → commit, annotated tags peeled): checkout v7.0.1, setup-uv v10.4.2 (uv 0.11.32, `require-checksums`), pnpm/action-setup v6.1.1, setup-node v7.2.0 (Node 22.17.0), upload-artifact v7.0.2. Inputs were checked against each action's `action.yml` at the pinned SHA.
+- `tools/actionlint.py` (rhysd/actionlint 1.7.12, pinned digest, offline, `.github` mounted read-only, files passed explicitly) runs in `make lint`. gitleaks v8.30.1 uses the `git` subcommand (`detect` is deprecated); only `.git` and `.gitleaks.toml` are mounted.
+- `tools/audit.py` audits `uv export --all-packages --all-groups --no-emit-workspace` (hashed) with `pip-audit --strict --disable-pip --require-hashes`, then `pnpm audit --audit-level high`; both always run.
+- Canary tests: a runtime-generated AWS-style key committed then deleted in a temp repo under `a b&c` is found and redacted; a broken workflow fails actionlint. 7/7 workflow mutants (tag pin, persisted credentials, `-latest` runner, job write permission, secret use, shallow scan fetch, unknown make target) fail `test_tools_ci.py`.
+- The `terraform` job calls `tools.terraform` (Task 8), and `gate-L00` calls `make gate-L00` (Task 16), so both stay red until those tasks land.
+
 ### Task 8: Terraform module skeletons (no apply)
 
 **Files:** `infra/terraform/README.md`; per module `main.tf` (no resources, a header comment naming the owning layer), `variables.tf`, `outputs.tf`, `versions.tf` (`required_version >= 1.9`, no provider; the cloud provider choice is deferred to an ADR), `README.md`.
