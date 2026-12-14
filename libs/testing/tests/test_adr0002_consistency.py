@@ -10,11 +10,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ledgerproof.core.currency import get_currency
 from ledgerproof.testing.chaos_generator.config import (
     TolerancesConfig,
     load_generator_config,
     load_tolerances_config,
 )
+from ledgerproof.testing.chaos_generator.reference import CHART_OF_ACCOUNTS
 
 ROOT = Path(__file__).resolve().parents[3]
 ADR = (ROOT / "docs" / "adr" / "0002-break-taxonomy-semantics.md").read_text(encoding="utf-8")
@@ -30,7 +32,7 @@ def sql_settings() -> dict[str, int]:
 
 
 def tolerance_table() -> dict[str, int]:
-    section = ADR[ADR.index("#### 4.4 Tolerances") : ADR.index("### 5. The 12 sub-types")]
+    section = ADR[ADR.index("#### 4.4 Tolerances") : ADR.index("#### 4.5 ")]
     rows: dict[str, int] = {}
     for line in section.splitlines():
         cells = [c.strip() for c in CELL_BORDER.split(line.strip().strip("|"))]
@@ -55,5 +57,28 @@ def test_reference_sql_settings_equal_the_tolerances_config() -> None:
 
 def test_generator_gst_rate_is_the_adr_statutory_rate() -> None:
     assert sql_settings()["gst_bps"] == 1800
-    assert "`round_half_even(m \u00d7 1800 / 10\u2074, 2)`" in ADR  # as the ADR spells it
+    assert "`rhe(m \u00d7 1800 / 10\u2074, c)`" in ADR  # as the ADR spells it
+    assert "| Statutory GST | rhe(mdr \u00d7 1800 / 10\u2074, c) | row |" in ADR  # section 3.1
     assert GENERATOR.gst_bps == 1800
+
+
+def test_residual_account_classes_are_the_generator_chart_of_accounts() -> None:
+    """Section 3 (condition 3) states the class of the residual accounts 1999 and 7100."""
+    chart = {a.account_code: a.account_type for a in CHART_OF_ACCOUNTS}
+    assert "`1999 Suspense` has `account_type` **`ASSET`**" in ADR
+    assert "`7100 Realised FX gain/loss` has `account_type` `EXPENSE`" in ADR
+    assert (chart["1999"], chart["7100"]) == ("ASSET", "EXPENSE")
+
+
+def test_reference_sql_minor_units_equal_the_core_currency_table() -> None:
+    """Section 3.2: per-currency minor units in the SQL come from libs/core, not a guess."""
+    macro = ADR[ADR.index("CREATE MACRO minor_units(ccy)") : ADR.index("CREATE MACRO money(")]
+    table = {code: int(units) for code, units in re.findall(r"WHEN '([A-Z]{3})' THEN (\d)", macro)}
+    contract = (ROOT / "docs" / "contracts" / "ledger-files.v1.md").read_text(encoding="utf-8")
+    ledger_currencies = re.search(r"Ledgers use (\w+), (\w+), (\w+) and (\w+)\.", contract)
+    assert ledger_currencies is not None
+    assert sorted(table) == sorted(ledger_currencies.groups())
+    assert table == {code: get_currency(code).minor_units for code in table}
+    money_branches = ADR[ADR.index("CREATE MACRO money(") : ADR.index("CREATE MACRO minor_unit(")]
+    cast_branch = re.compile(r"WHEN (\d) THEN round_even\(x, \1\)::DECIMAL\(38,10\)")
+    assert set(table.values()) <= {int(n) for n in cast_branch.findall(money_branches)}
