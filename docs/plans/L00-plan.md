@@ -209,11 +209,12 @@ Rules: a batch with a batch-level injection hosts no txn-level injection. A txn 
 | mypy, ruff, import-linter | dev | Strict typing, lint and import contracts (spec item 3). |
 | pip-audit | dev | Python dependency vulnerability audit (spec item 3). |
 | pypdf | dev | Independently checks PDF fact page placement. Never used by the generator. |
+| duckdb | dev | Runs ADR-0002's reference SQL in the SQL-vs-oracle differential test (owner condition 2 at the A4 checkpoint). No `src` module imports it. |
 | types-PyYAML, types-jsonschema | dev | Stubs for mypy --strict. |
 | typescript, eslint, @eslint/js, typescript-eslint | workbench dev | strict tsc and eslint (spec item 1 / §6). |
 | containers: semgrep, gitleaks, actionlint, hashicorp/terraform (all digest-pinned) | dev tooling | Run identically on Windows and CI without host installs. semgrep has no reliable native Windows build. |
 
-`libs/core` has **zero** runtime dependencies. No pandas, no click (argparse is enough), no DuckDB in L00.
+`libs/core` has **zero** runtime dependencies. No pandas, no click (argparse is enough). DuckDB is dev-only in L00 (table above).
 
 ---
 

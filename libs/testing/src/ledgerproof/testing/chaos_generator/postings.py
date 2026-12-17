@@ -1,18 +1,21 @@
-"""Bank credits and GL journals derived from gateway rows (clean: no breaks).
+"""Bank credits and GL journals derived from gateway rows.
+
+The rules are the contract's. An injected break changes an argument (the value date, the
+spread, the booked amount, the FX date), never a rule.
 
 * Txn journal: Dr 1200 Clearing / Cr 4000 Revenue at ``gross``; functional INR is
   ``round_half_even(gross x mid, 2)`` with the snapshot valid on the business date.
-* Bank credit: on the expected settlement date. INR batches are credited their net;
+* Bank credit: INR batches are credited their net;
   foreign batches ``round_half_even(net x mid x (1 - spread), 2)`` with the mid valid on
   the value date and a per-batch spread drawn from ``fx_clean_spread_bps``.
-* Settlement journal: Dr bank, Dr 5100 MDR, Dr 1300 GST, Cr 1200 Clearing (clearing the
-  txn journals' functional total exactly), and any functional residual to 7100 FX
+* Settlement journal: Dr bank, Dr 5100 MDR, Dr 1300 GST, Cr 1200 Clearing (the functional
+  total of the batch's gateway rows), and any functional residual to 7100 FX
   gain/loss (foreign) or 1999 Suspense (INR). Every journal balances to 0.00 INR.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -82,10 +85,12 @@ def _journal(
     )
 
 
-def txn_journal(txn: GatewayTxn, journal_id: str, ref: ReferenceData) -> tuple[GlLine, ...]:
-    currency = txn.gross.currency.code
-    rate, snapshot_id = ref.fx.rate_to_inr(currency, txn.business_date)
-    functional = to_functional(txn.gross, rate)
+def txn_journal(
+    txn: GatewayTxn, booked: Money, journal_id: str, ref: ReferenceData
+) -> tuple[GlLine, ...]:
+    """The row's journal, posting ``booked`` (clean: the row's gross)."""
+    rate, snapshot_id = ref.fx.rate_to_inr(booked.currency.code, txn.business_date)
+    functional = to_functional(booked, rate)
     return _journal(
         ref,
         journal_id=journal_id,
@@ -94,39 +99,42 @@ def txn_journal(txn: GatewayTxn, journal_id: str, ref: ReferenceData) -> tuple[G
         reference=txn.gateway_txn_id,
         description=f"Gateway {txn.txn_type} {txn.gateway_txn_id} order {txn.order_id}",
         lines=[
-            (CLEARING, txn.gross, functional, rate, snapshot_id),
-            (REVENUE, -txn.gross, -functional, rate, snapshot_id),
+            (CLEARING, booked, functional, rate, snapshot_id),
+            (REVENUE, -booked, -functional, rate, snapshot_id),
         ],
     )
 
 
-def batch_totals(
-    plan: BatchPlan, rows: Sequence[GatewayTxn], functional: Mapping[str, Money]
-) -> BatchTotals:
-    """Sums over ``rows``; ``functional`` maps gateway_txn_id to its txn journal's INR."""
+def batch_totals(plan: BatchPlan, rows: Sequence[GatewayTxn], ref: ReferenceData) -> BatchTotals:
+    """Sums over the batch's rows; ``functional`` converts each gross before adding."""
+    rate, _ = ref.fx.rate_to_inr(plan.currency, plan.business_date)
     return BatchTotals(
         batch_id=plan.batch_id,
         gross=Money.total((r.gross for r in rows), plan.currency),
         mdr=Money.total((r.mdr_fee for r in rows), plan.currency),
         gst=Money.total((r.gst_on_mdr for r in rows), plan.currency),
         net=Money.total((r.net for r in rows), plan.currency),
-        functional=Money.total((functional[r.gateway_txn_id] for r in rows), FUNCTIONAL),
+        functional=Money.total((to_functional(r.gross, rate) for r in rows), FUNCTIONAL),
     )
 
 
+def clean_spread(plan: BatchPlan, cfg: GeneratorConfig, seed: int) -> int:
+    """The bank's spread on the batch, in bps (no effect on an INR batch)."""
+    lo, hi = cfg.fx_clean_spread_bps
+    return derive_rng(seed, "bank", plan.batch_id).randint(lo, hi)
+
+
 def settle(
-    plan: BatchPlan, totals: BatchTotals, ref: ReferenceData, cfg: GeneratorConfig, seed: int
+    plan: BatchPlan, received: Money, ref: ReferenceData, *, value_date: date, spread_bps: int
 ) -> Settlement:
-    """The clean bank credit: on the expected date, at the batch net (FX at a clean spread)."""
-    value_date = plan.expected_settlement_date
+    """The bank credits ``received`` (clean: the batch net) on ``value_date``."""
     if plan.currency == FUNCTIONAL:
-        amount, orig, rate = totals.net, None, None
+        amount, orig, rate = received, None, None
     else:
-        lo, hi = cfg.fx_clean_spread_bps
-        spread = derive_rng(seed, "bank", plan.batch_id).randint(lo, hi)
-        rate = fees.apply_spread(ref.fx.valid_at(plan.currency, value_date).mid_rate, spread)
-        amount = to_functional(totals.net, rate)
-        orig = totals.net
+        mid = ref.fx.valid_at(plan.currency, value_date).mid_rate
+        rate = fees.apply_spread(mid, spread_bps)
+        amount = to_functional(received, rate)
+        orig = received
     return Settlement(
         batch_id=plan.batch_id,
         merchant_id=plan.merchant_id,
@@ -158,8 +166,11 @@ def settlement_journal(
     settlement: Settlement,
     journal_id: str,
     ref: ReferenceData,
+    *,
+    fx_date: date,
 ) -> tuple[GlLine, ...]:
-    rate, snapshot_id = ref.fx.rate_to_inr(plan.currency, settlement.value_date)
+    """Posted on the value date, at the snapshot valid on ``fx_date`` (clean: the same day)."""
+    rate, snapshot_id = ref.fx.rate_to_inr(plan.currency, fx_date)
     one = Decimal(1)
     lines: list[tuple[str, Money, Money, Decimal | None, str | None]] = [
         (

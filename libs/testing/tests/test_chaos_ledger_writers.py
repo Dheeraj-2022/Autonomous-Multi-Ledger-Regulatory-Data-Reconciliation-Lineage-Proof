@@ -27,7 +27,9 @@ from ledgerproof.testing.chaos_generator.reference import BANK_ACCOUNTS, build_r
 from ledgerproof.testing.chaos_generator.run import generate
 
 ROOT = Path(__file__).resolve().parents[3]
-CFG = load_generator_config(ROOT / "config" / "generator" / "default.v1.yaml")
+CFG = load_generator_config(ROOT / "config" / "generator" / "default.v1.yaml").model_copy(
+    update={"injection_rate": Decimal(0)}  # clean data: these tests are about the writers
+)
 REF = build_reference(CFG, seed=42)
 ACCOUNT_A, ACCOUNT_B = BANK_ACCOUNTS
 MONDAY = date(2026, 1, 5)

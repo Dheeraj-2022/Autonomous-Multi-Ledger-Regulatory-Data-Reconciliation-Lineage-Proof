@@ -29,6 +29,7 @@ dev = [
     "types-PyYAML>=6.0",
     "types-jsonschema>=4.25",
     "pyyaml>=6.0.4",
+    "duckdb==2.0.1",
 ]
 
 [tool.uv]
@@ -109,6 +110,10 @@ mypy_path = [
 files = ["libs", "services", "tools", "infra/compose/tests"]
 exclude = ["^tools/semgrep/rules/"]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]  # no stubs exist; only inject/manifest.py and verify read parquet
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

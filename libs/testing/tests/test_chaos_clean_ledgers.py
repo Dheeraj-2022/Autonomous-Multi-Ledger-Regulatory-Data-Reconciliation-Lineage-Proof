@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CFG_PATH = ROOT / "config" / "generator" / "default.v1.yaml"
 TOL_PATH = ROOT / "config" / "recon" / "tolerances.v1.yaml"
 CONTRACT = ROOT / "docs" / "contracts" / "ledger-files.v1.md"
-CFG = load_generator_config(CFG_PATH)
+#: The default config without breaks: these tests are about clean data.
+CFG = load_generator_config(CFG_PATH).model_copy(update={"injection_rate": Decimal(0)})
 EVEN_MIX = GeneratorConfig.model_validate(
     {**CFG.model_dump(), "currency_mix_bps": {"INR": 2500, "USD": 2500, "EUR": 2500, "AED": 2500}}
 )

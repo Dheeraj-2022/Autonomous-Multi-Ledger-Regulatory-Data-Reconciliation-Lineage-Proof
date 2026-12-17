@@ -4,19 +4,20 @@ The run walks the statement window one calendar day at a time, so memory holds o
 gateway rows plus small per-batch totals. On each day it writes the gateway file (period
 days only) and the GL journals of the day's rows, then books the bank lines and
 settlement journals whose value date is that day. Journal ids and bank references are
-numbered in that order, so every file is sorted by construction.
+numbered in that order, so every file is sorted by construction. Breaks are injected per
+batch before anything is posted (``inject``), and their labels go to ``manifest/``.
 """
 
 from __future__ import annotations
 
 import itertools
 import shutil
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Final, TypeAlias
+from typing import Final
 
 import yaml
 
@@ -27,17 +28,20 @@ from ledgerproof.testing.chaos_generator.config import (
     load_tolerances_config,
 )
 from ledgerproof.testing.chaos_generator.gateway import batch_rows
+from ledgerproof.testing.chaos_generator.inject.allocation import select_targets
+from ledgerproof.testing.chaos_generator.inject.manifest import (
+    RunTotals,
+    write_breaks_parquet,
+    write_summary,
+)
+from ledgerproof.testing.chaos_generator.inject.outcome import BatchOutcome
+from ledgerproof.testing.chaos_generator.inject.record import BreakRecord, number_breaks
+from ledgerproof.testing.chaos_generator.inject.subtypes import Injector, require_detectable
 from ledgerproof.testing.chaos_generator.ledgers.bank_csv import BankCsvWriter
 from ledgerproof.testing.chaos_generator.ledgers.bank_mt940 import Mt940Writer
 from ledgerproof.testing.chaos_generator.ledgers.erp_gl import GlWriter
 from ledgerproof.testing.chaos_generator.ledgers.gateway_csv import sort_key, write_gateway_day
-from ledgerproof.testing.chaos_generator.model import (
-    BankLine,
-    BatchTotals,
-    GenerationError,
-    GlLine,
-    Settlement,
-)
+from ledgerproof.testing.chaos_generator.model import BankLine, GenerationError, GlLine
 from ledgerproof.testing.chaos_generator.plan import (
     BatchPlan,
     period_days,
@@ -46,8 +50,6 @@ from ledgerproof.testing.chaos_generator.plan import (
 )
 from ledgerproof.testing.chaos_generator.postings import (
     bank_line,
-    batch_totals,
-    settle,
     settlement_journal,
     txn_journal,
 )
@@ -63,7 +65,13 @@ _CONFIG_HEADER: Final = (
 _BANK_A: Final = "A_MT940"
 _BANK_B: Final = "B_CSV"
 
-Pending: TypeAlias = tuple[BatchPlan, BatchTotals, Settlement]  # noqa: UP040
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    """A batch waiting for its value date."""
+
+    outcome: BatchOutcome
+    refund_journal_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +81,7 @@ class RunSummary:
     batches: int
     bank_lines: int
     gl_journals: int
+    breaks: Mapping[str, int]  # sub-type -> injected breaks
     files: Mapping[str, str]  # posix relpath -> sha256 of every file written
 
 
@@ -83,12 +92,14 @@ class _Run:
     cfg: GeneratorConfig
     ref: ReferenceData
     seed: int
+    injector: Injector
     gateway_dir: Path
     journal_numbers: Iterator[int] = field(default_factory=lambda: itertools.count(1))
     bank_numbers: dict[str, Iterator[int]] = field(
         default_factory=lambda: {_BANK_A: itertools.count(1), _BANK_B: itertools.count(1)}
     )
-    pending: dict[date, list[Pending]] = field(default_factory=lambda: defaultdict(list))
+    pending: dict[date, list[_Pending]] = field(default_factory=lambda: defaultdict(list))
+    labels: list[BreakRecord] = field(default_factory=list)
     bank_lines: int = 0
     gl_journals: int = 0
 
@@ -99,20 +110,34 @@ class _Run:
     def gateway_day(self, day: date, plans: Sequence[BatchPlan]) -> list[tuple[GlLine, ...]]:
         """Write ``day``'s gateway file, queue its settlements, return its txn journals."""
         merchants = {m.merchant_id: m for m in self.ref.merchants}
-        rows_by_batch = {
-            plan.batch_id: batch_rows(
-                plan, merchants[plan.merchant_id], self.ref, self.cfg, self.seed
+        outcomes = [
+            self.injector.apply(
+                plan,
+                batch_rows(plan, merchants[plan.merchant_id], self.ref, self.cfg, self.seed),
             )
             for plan in plans
-        }
-        day_rows = sorted(itertools.chain.from_iterable(rows_by_batch.values()), key=sort_key)
+        ]
+        day_rows = sorted(
+            itertools.chain.from_iterable(outcome.all_rows for outcome in outcomes), key=sort_key
+        )
         write_gateway_day(self.gateway_dir, day, day_rows)
-        journals = [txn_journal(txn, self.next_journal_id(), self.ref) for txn in day_rows]
-        functional = {journal[0].reference: journal[0].functional for journal in journals}
-        for plan in plans:
-            totals = batch_totals(plan, rows_by_batch[plan.batch_id], functional)
-            settlement = settle(plan, totals, self.ref, self.cfg, self.seed)
-            self.pending[settlement.value_date].append((plan, totals, settlement))
+        breaks = {t: b for outcome in outcomes for t, b in outcome.txn_breaks.items()}
+        journals: list[tuple[GlLine, ...]] = []
+        posted: dict[str, list[GlLine]] = defaultdict(list)
+        for copy in (1, 2):  # duplicates follow the day's originals
+            for txn in day_rows:
+                injected = breaks.get(txn.gateway_txn_id)
+                if copy > (1 if injected is None else injected.journals):
+                    continue
+                booked = txn.gross if injected is None else injected.booked
+                journal = txn_journal(txn, booked, self.next_journal_id(), self.ref)
+                journals.append(journal)
+                posted[txn.gateway_txn_id].extend(journal)
+        self.labels += [b.record(posted[txn_id]) for txn_id, b in breaks.items()]
+        for outcome in outcomes:
+            refund = outcome.refund
+            refund_journal = None if refund is None else posted[refund.gateway_txn_id][0].journal_id
+            self.pending[outcome.settlement.value_date].append(_Pending(outcome, refund_journal))
         return journals
 
     def settlement_day(
@@ -120,17 +145,39 @@ class _Run:
     ) -> tuple[dict[str, list[BankLine]], list[tuple[GlLine, ...]]]:
         """Bank lines (per bank) and settlement journals with value date ``day``."""
         lines: dict[str, list[BankLine]] = {_BANK_A: [], _BANK_B: []}
-        journals = []
-        for plan, totals, settlement in sorted(
-            self.pending.pop(day, []), key=lambda p: p[0].batch_id
-        ):
-            bank_ref = ids.bank_ref(plan.bank, next(self.bank_numbers[plan.bank]))
-            account = self.ref.bank_account(plan.bank).account_id
-            lines[plan.bank].append(bank_line(settlement, bank_ref, account))
-            self.bank_lines += 1
-            journals.append(
-                settlement_journal(plan, totals, settlement, self.next_journal_id(), self.ref)
-            )
+        credited: dict[str, list[str]] = defaultdict(list)  # batch_id -> bank refs
+        journals: list[tuple[GlLine, ...]] = []
+        due = sorted(self.pending.pop(day, []), key=lambda p: p.outcome.plan.batch_id)
+        for copy in (1, 2):  # duplicates follow the day's originals
+            for outcome in (p.outcome for p in due if copy <= p.outcome.bank_lines):
+                plan = outcome.plan
+                bank_ref = ids.bank_ref(plan.bank, next(self.bank_numbers[plan.bank]))
+                account = self.ref.bank_account(plan.bank).account_id
+                lines[plan.bank].append(bank_line(outcome.settlement, bank_ref, account))
+                credited[plan.batch_id].append(bank_ref)
+                self.bank_lines += 1
+        for pending in due:
+            outcome = pending.outcome
+            journal: tuple[GlLine, ...] = ()
+            if outcome.bank_lines:
+                journal = settlement_journal(
+                    outcome.plan,
+                    outcome.totals,
+                    outcome.settlement,
+                    self.next_journal_id(),
+                    self.ref,
+                    fx_date=outcome.fx_date,
+                )
+                journals.append(journal)
+            if outcome.batch_break is not None:
+                self.labels.append(
+                    outcome.record(
+                        outcome.batch_break,
+                        credited[outcome.plan.batch_id],
+                        journal,
+                        pending.refund_journal_id,
+                    )
+                )
         return lines, journals
 
 
@@ -138,7 +185,14 @@ def _prepare(out: Path) -> None:
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         msg = f"output directory {out} is not empty"
         raise FileExistsError(msg)
-    for sub in ("ledgers/gateway", "ledgers/bank", "ledgers/erp", "reference", "run"):
+    for sub in (
+        "ledgers/gateway",
+        "ledgers/bank",
+        "ledgers/erp",
+        "manifest",
+        "reference",
+        "run",
+    ):
         (out / sub).mkdir(parents=True, exist_ok=True)
 
 
@@ -183,20 +237,24 @@ def generate(
     *,
     tolerances_path: Path = DEFAULT_TOLERANCES,
 ) -> RunSummary:
-    """Write the clean dataset for ``(seed, rows, cfg)`` under ``out`` (empty or absent)."""
-    load_tolerances_config(tolerances_path)  # never copy a config that fails its schema
+    """Write the dataset for ``(seed, rows, cfg)`` under ``out`` (empty or absent)."""
+    require_detectable(cfg, load_tolerances_config(tolerances_path))
     ref = build_reference(cfg, seed)
-    plans = plan_batches(cfg, ref, seed, rows)
+    targets = select_targets(plan_batches(cfg, ref, seed, rows), rows, cfg, ref.calendar, seed)
     _prepare(out)
     _write_run_configs(cfg, tolerances_path, out / "run")
     write_reference(ref, out / "reference")
-    run = _Run(cfg, ref, seed, out / "ledgers" / "gateway")
-    _write_ledgers(run, plans, out / "ledgers")
+    run = _Run(cfg, ref, seed, Injector(ref, cfg, targets, seed), out / "ledgers" / "gateway")
+    _write_ledgers(run, targets.plans, out / "ledgers")
+    breaks = number_breaks(run.labels)
+    write_breaks_parquet(breaks, out / "manifest" / "breaks.parquet")
+    write_summary(breaks, RunTotals(rows, len(targets.plans)), out / "manifest" / "summary.json")
     return RunSummary(
         seed=seed,
-        rows=sum(plan.size for plan in plans),
-        batches=len(plans),
+        rows=rows,
+        batches=len(targets.plans),
         bank_lines=run.bank_lines,
         gl_journals=run.gl_journals,
+        breaks=dict(sorted(Counter(record.subtype.value for record in breaks).items())),
         files=file_hashes(out, lambda _: True),
     )

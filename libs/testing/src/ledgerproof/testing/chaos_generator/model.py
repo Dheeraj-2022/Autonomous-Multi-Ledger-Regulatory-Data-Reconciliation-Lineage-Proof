@@ -41,7 +41,7 @@ class GatewayTxn:
 
 @dataclass(frozen=True, slots=True)
 class BatchTotals:
-    """Sums over a batch's gateway rows; ``functional`` sums their txn journals (INR)."""
+    """Sums over a batch's gateway rows; ``functional`` sums each row's gross in INR."""
 
     batch_id: str
     gross: Money
