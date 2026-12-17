@@ -1,8 +1,9 @@
 # ADR-0002: Break semantics: checks, classification and the 12 sub-types
 
-- **Status:** Proposed (L00, 2026-12-13). Amended 2026-12-14 at the A4 checkpoint, under
-  the owner's approval conditions 1 and 3, and 2026-12-17 to settle every question of the
-  two independent authors, under condition 2 (see "Amendments" at the end).
+- **Status:** Accepted (L00, 2026-12-17). Proposed 2026-12-13. Amended 2026-12-14 at the
+  A4 checkpoint, under the owner's approval conditions 1 and 3, and 2026-12-17 to settle
+  every question of the two independent authors, under condition 2 (see "Amendments" at the
+  end).
   Implements plan section 5.4 with amendments A2, A3 and A4.
 - **Deciders:** project owner (plan approval), principal engineer
 - **Inputs:** the files of [`docs/contracts/ledger-files.v1.md`](../contracts/ledger-files.v1.md)
@@ -974,3 +975,10 @@ journal has fewer than 10 lines.
     settlement date is T+`settlement_cycle_bd`, that a `:61:` value date is its statement's
     date, that the settlement clearing line sums gateway rows, and that readers check the
     contract as section 2 lists.
+- **2026-12-17, accepted.** Owner conditions 1–3 are met:
+  - Every collision row in section 4.5 is pinned by a test of its C-2 winner and of every
+    losing finding.
+  - The section 6 SQL and the independent oracle agree on generator seeds 1–20 and on all
+    135 hand-written casebook cases (`test_oracle_differential.py`).
+  - Section 6 and the oracle both equal the casebook's hand-worked breaks, and both equal
+    the generator's manifest (seed 42 at 100,000 rows: 500 of 500).
