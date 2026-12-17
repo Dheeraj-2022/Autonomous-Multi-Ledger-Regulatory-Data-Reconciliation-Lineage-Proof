@@ -1,7 +1,8 @@
 # ADR-0002: Break semantics: checks, classification and the 12 sub-types
 
 - **Status:** Proposed (L00, 2026-12-13). Amended 2026-12-14 at the A4 checkpoint, under
-  the owner's approval conditions 1 and 3 (see "Amendments" at the end).
+  the owner's approval conditions 1 and 3, and 2026-12-17 to settle every question of the
+  two independent authors, under condition 2 (see "Amendments" at the end).
   Implements plan section 5.4 with amendments A2, A3 and A4.
 - **Deciders:** project owner (plan approval), principal engineer
 - **Inputs:** the files of [`docs/contracts/ledger-files.v1.md`](../contracts/ledger-files.v1.md)
@@ -42,47 +43,112 @@ Every finding below carries a key. **Findings that share a key form one break.**
 ### 2. Contract violations are errors, not breaks
 
 The oracle stops with an error naming the file and record. It never classifies or guesses
-when a dataset breaks `ledger-files.v1`. Every rule of the contract is checked; in
-particular:
+when a dataset breaks `ledger-files.v1`. Three rules decide between error and break:
 
-- headers, value formats or enumerations differ from the contract, or a currency is not
-  one of INR, USD, EUR and AED;
-- an id that the contract calls unique repeats (`gateway_txn_id`, `bank_ref`,
-  `journal_id` + `line_no`);
-- a `SALE` has `gross_amount <= 0` or an `original_txn_id`; a `REFUND` has
+1. **A section 3 check takes precedence.** Where section 3 compares a field, a wrong but
+   usable value is a break, even when the contract also states the right value. Example: a
+   `REFUND` with `mdr_fee` `1.00` is B3. An empty or dangling reference is not usable: it
+   is an error (see "Journals" below).
+2. **Every other departure from the contract is an error.** The lists below are complete.
+3. **The last list names what is not checked.** Nothing else is skipped in silence.
+
+When a dataset has several violations, any one of them may be reported.
+
+**Files and windows.** The windows follow from `business_calendar.csv`: the period starts 14
+days after its first day, and the statement window runs from the period's first day to the
+day before its last day. These are errors:
+- a missing reference file, or a tolerances file that its JSON Schema rejects;
+- a calendar day missing or repeated between the calendar's first and last day;
+- gateway day files that do not run without a gap from the period's first day (the last
+  file's day is the period's last day), or run past the statement window;
+- GL, bank A or bank B month files that are not exactly the months of the statement window;
+- MT940 statements that are not exactly the business days of the statement window, once each;
+- FX snapshots that are not, for each of USD, EUR and AED, exactly the calendar's business
+  days;
+- a record out of the order the contract states for its file, in a file whose day or month
+  is not its own, or (bank lines, journals) dated outside the statement window.
+
+**Format.** These are errors: a byte-order mark; a wrong line ending; headers, value formats
+or enumerations that differ from the contract; a currency that is not INR, USD, EUR or AED;
+an id that the contract calls unique and that repeats (`gateway_txn_id`, `bank_ref`,
+`journal_id` + `line_no`).
+
+**Reference data.** These are errors:
+- a repeated `merchant_id`, `account_id`, `account_code`, `snapshot_id`, rate-card key
+  (merchant, method, `effective_from`) or snapshot key (currency, `valid_date`);
+- a `snapshot_id` that does not spell its own date and currency, a `mid_rate` that is not
+  positive, or a negative `mdr_bps`;
+- a bank without exactly one account, or an account that is not INR;
+- a `day_type` other than `WEEKEND` on a Saturday or Sunday, `WEEKEND` on another day, or an
+  `is_business_day` that is not "`day_type` is `BUSINESS`".
+
+**Gateway rows.** These are errors:
+- an unknown merchant, or a `merchant_name` that differs from `merchants.csv`;
+- a `business_date` that is not the IST date of `txn_time_utc`;
+- a `SALE` with `gross_amount <= 0` or an `original_txn_id`; a `REFUND` with
   `gross_amount >= 0` or no `original_txn_id`;
-- a `REFUND`'s `original_txn_id` is not an earlier `SALE` (in `(txn_time_utc,
-  gateway_txn_id)` order) of the same merchant and currency, a sale is refunded more than
-  once, or a refund returns more than its sale's gross. These are rules about the
-  gateway's own data, not differences between ledgers;
-- a gateway row with an empty batch id is not a `REFUND`;
-- the rows of one batch disagree on merchant, currency, payment method, business date or
+- a `REFUND` whose `original_txn_id` is not an earlier `SALE` (in `(txn_time_utc,
+  gateway_txn_id)` order) of the same merchant and currency, or whose `order_id` is not that
+  sale's; a sale refunded more than once; a refund of more than its sale's gross. These are
+  rules about the gateway's own data, not differences between ledgers;
+- a row with an empty batch id that is not a `REFUND`, or with only one of
+  `settlement_batch_id` and `expected_settlement_date`;
+- rows of one batch that disagree on merchant, currency, payment method, business date or
   expected settlement date;
+- an `expected_settlement_date` that is not `business_date` + the merchant's
+  `settlement_cycle_bd` business days.
+
+**Journals.** These are errors:
+- an account code or name that is not in `chart_of_accounts.csv`, a `functional_currency`
+  other than `INR`, or line numbers that are not 1, 2, ...;
 - the lines of one journal disagree on `journal_type`, `posting_date` or `reference`, or a
   journal does not balance (the sum of `functional_amount` is not `0.00`);
-- a `GATEWAY_TXN` journal is not exactly two lines, `1200` then `4000`, with opposite
+- a `GATEWAY_TXN` journal that is not exactly two lines, `1200` then `4000`, with opposite
   amounts and the same currency, `fx_rate` and `fx_snapshot_id`;
-- a `SETTLEMENT` journal's lines are not, in this order: the bank line (an account that
+- a `SETTLEMENT` journal whose lines are not, in this order: the bank line (an account that
   is some bank's `gl_account_code`, INR); `5100`, `1300` and `1200` in one currency, with
   `1200`'s `fx_rate` and `fx_snapshot_id` empty; and an optional residual on `7100` or
-  `1999` in INR. Lines 1 and 5 carry `fx_rate` `1.000000`, no snapshot id, and a
-  `functional_amount` equal to `amount`;
-- an MT940 statement's closing is not opening plus its lines, an opening is not the
-  previous closing, its `:86:` batch is not its `:61:` customer reference, or its entry
-  date is not its value date; a bank CSV running balance does not add up, or its booking
-  date is not its value date;
-- a foreign-currency bank line's INR amount is not `round_half_even(orig × rate applied,
-  2)`, or an INR bank line carries an original amount or rate;
-- a bank value date is not a business day;
-- a bank line names a different merchant than its batch, or a foreign batch's line has an
-  `orig_currency` other than the batch currency;
-- a lookup finds nothing: a gateway row with no rate-card row on or before its business
-  date, a foreign amount with no FX snapshot on or before the date it needs, or a date
-  outside `business_calendar.csv`. A missing reference is never guessed.
+  `1999` in INR, with an amount that is not `0.00`. Lines 1 and 5 carry `fx_rate`
+  `1.000000`, no snapshot id, and a `functional_amount` equal to `amount`;
+- a line of a `GATEWAY_TXN` journal, or a `5100` or `1300` line, with an empty `fx_rate`; one
+  in a foreign currency with an empty `fx_snapshot_id`; or any `fx_snapshot_id` that is not
+  in `fx_snapshots.csv`. (A snapshot id that exists but is the wrong one is a break: A4, D3
+  or D4.)
 
-The batch size (50 to 2000 rows in the contract) is a property of the generator, not a
-reconciliation fact, and is not checked. A dataset may hold batches of any size of at least
-one row.
+**Bank lines.** These are errors:
+- an MT940 statement whose `:25:` is not bank A's account, whose `:20:`, `:60F:` and `:62F:`
+  dates differ, or whose `:28C:` number does not continue from 1;
+- a statement whose closing is not opening plus its lines, or whose opening is not the
+  previous closing (the first: the account's `opening_balance`); a bank CSV running balance
+  that does not add up in the same way;
+- a `:61:` value date that is not its statement's date, an entry date that is not its value
+  date, or an `:86:` batch that is not its `:61:` customer reference; a bank CSV
+  `booking_date` that is not its `value_date`, an `account_id` that is not bank B's, or a
+  `narrative` that is not `SETTLEMENT <batch_id> <merchant_id>`;
+- an `amount`, `orig_amount` or applied rate that is not positive;
+- a line with some but not all of `orig_currency`, `orig_amount` and the applied rate, an
+  `orig_currency` of `INR`, or an INR amount that is not `round_half_even(orig × rate
+  applied, 2)`;
+- for a batch that exists: a merchant that is not the batch's, or an `orig_currency` that is
+  not the batch currency (for an INR batch: an original amount or rate at all);
+- a value date that is not a business day.
+
+**Lookups.** A missing reference is never guessed. Lookups are checked for every record,
+whether or not a check uses the result, so the outcome does not depend on evaluation order.
+These are errors:
+- a gateway row with no rate-card row on or before its business date;
+- no snapshot on or before the date needed, in the record's currency: a foreign gateway row
+  at its business date, a foreign bank line at its value date, a settlement journal with
+  foreign `5100` and `1300` lines at its posting date;
+- a business, expected settlement, value or posting date outside `business_calendar.csv`.
+
+**Not checked.**
+- The batch size (50 to 2000 rows in the contract) and the length of
+  `statement_buffer_days`: they are properties of the generator, not reconciliation facts. A
+  dataset may hold batches of any size of at least one row, and a short statement window.
+- Needless quoting in a CSV, and the free text of `description`: they carry no fact.
+- `run/generator.config.yaml`, `run.json`, `manifest/` and `evidence/`: never opened (A4,
+  A9), and they need not exist.
 
 ### 3. Checks and findings
 
@@ -105,13 +171,16 @@ only. Every further record is a duplicate: it raises A2, C2 or D2 and is not oth
 compared. So a duplicate never hides a discrepancy on the primary record: a duplicated bank
 line on a lagged batch gives both C2 and C3 (section 4.5).
 
+A2, C2 and D2 need a gateway row or batch to duplicate. An *orphan* key, whose transaction
+or batch is in no gateway file, raises only A5, C6 or D5, however many records it has.
+
 | Id | Check | Condition | Key | Category / sub-type | delta |
 |---|---|---|---|---|---|
 | A1 | gateway ↔ GL txn journal | a gateway row has no `GATEWAY_TXN` journal | TXN | MISSING_LEG / `missing_gl_leg` | −gross (row ccy) |
 | A2 | 〃 | it has *n* ≥ 2 | TXN | DUPLICATE_POSTING / `duplicate_gl_posting` | (n−1) × gross (row ccy) |
 | A3 | 〃 | it has at least one, and the primary journal's `1200` amount ≠ gross (more than amount tol) | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | `1200` amount − gross (row ccy) |
-| A4 | 〃 | the primary journal's amount is right, but its posting date ≠ business date, its currency ≠ row currency, its `fx_rate`/`fx_snapshot_id` ≠ the snapshot valid at the business date (INR: `1.000000` and no snapshot id), or its `1200` functional amount ≠ F(t) | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | null |
-| A5 | 〃 | a `GATEWAY_TXN` journal references no gateway row (orphan) | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | Σ `1200` amounts |
+| A4 | 〃 | the primary journal's amount is right, but its posting date ≠ business date, its currency ≠ row currency, its `fx_rate`/`fx_snapshot_id` ≠ the snapshot valid at the business date (INR: `1.000000` and no snapshot id), or its `1200` functional amount ≠ rhe(its `1200` amount × its `fx_rate`, INR) | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | null |
+| A5 | 〃 | a `GATEWAY_TXN` journal references no gateway row (orphan) | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | Σ `1200` amounts (the journals' currency; null when the key's journals differ in currency) |
 | B1 | fees ↔ rate card | a SALE row's `mdr_rate_bps` ≠ rate-card bps, or \|mdr − contract MDR\| > fee tol | BATCH | FEE_OR_TAX_VARIANCE / `mdr_rate_change_unannounced` | Σ over the batch's SALE rows of (mdr + gst) − (contract MDR + its statutory GST) (batch ccy) |
 | B2 | GST ↔ statute | a SALE row's MDR is right (bps and amount), and 0 < \|gst − statutory GST(mdr)\| ≤ GST band | TXN | FEE_OR_TAX_VARIANCE / `gst_rounding` | gst − statutory GST (row ccy) |
 | B3 | gateway arithmetic | net ≠ gross − mdr − gst; or a SALE with the MDR right but the GST off by more than the band; or a REFUND with non-zero `mdr_rate_bps`, mdr or gst | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | net − expected net (SALE: gross − contract MDR − its statutory GST; REFUND: gross) (row ccy) |
@@ -121,9 +190,10 @@ line on a lagged batch gives both C2 and C3 (section 4.5).
 | C4 | 〃 | foreign batch, and the primary line has \|amount − orig × mid(value date)\| × 10⁴ > fx tol × orig × mid(value date) | BATCH | FX_VARIANCE / `fx_spread_beyond_tolerance` | amount − rhe(orig × mid(value date), INR) (INR) |
 | C5 | 〃 | the primary line has \|received − Σnet\| > amount tol, where received = `orig_amount` (foreign) or `amount` (INR) | BATCH | attributed (check E): AMOUNT_MISMATCH / `partial_refund_netted`; otherwise UNEXPLAINED_BREAK / `unexplained_amount_delta` | received − Σnet (batch ccy) |
 | C6 | 〃 | a bank line's `settlement_ref` is no batch (orphan) | BATCH | UNEXPLAINED_BREAK / `unexplained_amount_delta` | Σ line amounts (INR) |
+| C7 | 〃 | the primary line is at a bank (A: MT940, B: CSV) other than the merchant's `bank` | BATCH | UNEXPLAINED_BREAK / `unexplained_amount_delta` | null |
 | D1 | batch ↔ GL settlement journal | a batch has no `SETTLEMENT` journal | BATCH | MISSING_LEG / `missing_gl_leg` | −Σnet (batch ccy) |
 | D2 | 〃 | it has *n* ≥ 2 | BATCH | DUPLICATE_POSTING / `duplicate_gl_posting` | Σ of the journals' bank-line (line 1) amounts − the primary journal's (INR) |
-| D3 | 〃 | foreign batch, and the primary journal's `5100` line's `fx_snapshot_id` ≠ the snapshot valid at its posting date | BATCH | FX_VARIANCE / `fx_snapshot_mismatch` | Σ functional of `5100`+`1300` − Σ rhe(amount × mid(posting date), INR), each line rounded separately (INR); `fx_snapshot_id` = the id used |
+| D3 | 〃 | foreign batch, and the primary journal's `5100` line is in the batch currency but its `fx_snapshot_id` ≠ the batch currency's snapshot valid at its posting date | BATCH | FX_VARIANCE / `fx_snapshot_mismatch` | Σ functional of `5100`+`1300` − Σ rhe(amount × mid(posting date), INR), each line rounded separately (INR); `fx_snapshot_id` = the id used |
 | D4 | 〃 | the primary journal differs from the expected journal in anything else (list below) | BATCH | UNEXPLAINED_BREAK / `unexplained_amount_delta` | null |
 | D5 | 〃 | a `SETTLEMENT` journal's reference is no batch (orphan) | BATCH | UNEXPLAINED_BREAK / `unexplained_amount_delta` | Σ of the journals' bank-line amounts (INR) |
 | E1 | unbatched refunds | an unbatched REFUND is not attributed (check E) | TXN | UNEXPLAINED_BREAK / `unexplained_amount_delta` | gross (row ccy) |
@@ -135,13 +205,17 @@ line on a lagged batch gives both C2 and C3 (section 4.5).
   `bank_accounts.csv`).
 - *s*'s `5100`, `1300` and `1200` lines are in the batch currency.
 - `5100` = Σmdr, `1300` = Σgst and `1200` = −Σgross (amounts, within amount tol, batch
-  ccy). `1200` functional = −Σ F(t).
+  ccy). `1200` functional = −Σ F(t) (within amount tol, INR). Σ runs over the batch's
+  gateway rows, whatever was posted for them: a missing, duplicated or wrong `GATEWAY_TXN`
+  journal is a finding on its own `TXN` key and does not move the expected settlement.
 - `5100` and `1300` carry the same `fx_rate` and `fx_snapshot_id`. Each line's functional
   amount = rhe(amount × `fx_rate`, INR). For INR: rate `1.000000`, no snapshot.
   For foreign: `fx_rate` = the `mid_rate` of the snapshot named by `fx_snapshot_id`.
 - A residual line, when present, is on `1999` for an INR batch and on `7100` for a foreign
   batch.
-- A snapshot id that differs from the one valid at the posting date is D3, not D4.
+- When `5100` is in the batch currency, its snapshot id being other than the one valid at
+  the posting date is D3 and does not by itself raise D4. A `1300` whose rate or snapshot id
+  differs from the `5100` line's is always D4.
 
 **What D4 produces** (condition 3). A D4 finding is always category `UNEXPLAINED_BREAK`,
 sub-type `unexplained_amount_delta` (the fallback sub-type, section "Consequences"), key
@@ -155,7 +229,12 @@ null. The reasons:
 - Its conditions can hold several at once (a wrong date and a wrong amount), so no single
   delta is defined. The delta is null and is never a guessed amount.
 
-Under C-2 it ranks last. When any other finding shares its key, D4 appears only in
+**A credit at the wrong bank** is C7, not D4: the cash is in an account where the merchant's
+money does not belong, whatever the GL says. Its delta is null because no amount is missing.
+If the journal follows the cash to the wrong bank's account, C7 and D4 both fire; if it
+books the merchant's own bank, C7 fires alone.
+
+Under C-2 D4 ranks last. When any other finding shares its key, D4 appears only in
 `contributing_findings` (section 4.1). Downstream (plan A7), an UNEXPLAINED_BREAK never
 gets an automatic write action; it is escalated to a human.
 
@@ -190,7 +269,8 @@ Rounding happens in these places, and nowhere else:
 |---|---|---|
 | Contract MDR | rhe(gross × bps / 10⁴, c) | row |
 | Statutory GST | rhe(mdr × 1800 / 10⁴, c) | row |
-| F(t) | rhe(gross × mid, INR) | INR |
+| F(t) (D4) | rhe(gross × mid, INR) | INR |
+| A4 functional check | rhe(`1200` amount × `fx_rate`, INR) | INR |
 | C4 delta (FX) | amount − **rhe(orig × mid(value date), INR)** | INR |
 | D3 delta (FX) | Σ over `5100`, `1300` of (functional − **rhe(amount × mid(posting date), INR)**); each line rounded before summing | INR |
 | D4 functional checks | rhe(amount × `fx_rate`, INR) for `5100` and `1300` | INR |
@@ -212,8 +292,13 @@ the amounts it compares: tol × unit(c).
 | 〃 | C5 | batch |
 | 〃 | D4: bank line amount | INR |
 | 〃 | D4: `5100`, `1300`, `1200` amounts | batch |
+| 〃 | D4: `1200` functional amount against −Σ F(t) | INR |
 | `fee_tolerance_minor_units` | B1, B2, B3 | row |
 | `gst_rounding_band_minor_units` | B2, B3: the GST band is band × unit(row currency) | row |
+
+The checks inside one journal line, functional = rhe(amount × `fx_rate`, INR) in A4 and D4,
+are exact: both sides come from the same line. They use the line's own amount, so an amount
+difference that the tolerance accepts does not come back as a functional one.
 
 The ledger-files.v1 currencies (INR, USD, EUR, AED) all have 2 minor units, so today one
 minor unit is 0.01 in every currency and the default GST band is 0.01. A later contract
@@ -227,8 +312,10 @@ changing this ADR.
 Group findings by `break_key`. Order a key's findings by category in C-2 order
 (DUPLICATE_POSTING, MISSING_LEG, TIMING_DIFFERENCE, FX_VARIANCE, FEE_OR_TAX_VARIANCE,
 AMOUNT_MISMATCH, UNEXPLAINED_BREAK), and within a category by check, in table order
-A1 … E1. The first is the **winning finding**: the break's category, sub-type and delta
-fields are the winner's.
+A1 … E1. The first is the **winning finding**. The break's `category`, `subtype`,
+`delta_amount`, `delta_currency`, `delta_days` and `fx_snapshot_id` are all the winner's. So
+the break's `delta_days` is null unless C3 wins, and its `fx_snapshot_id` is null unless D3
+wins; a losing C3 or D3 keeps its own values in `contributing_findings`.
 
 **The break keeps every finding** (condition 1). `contributing_findings` lists all of the
 key's findings, winner first, in that order. No finding is dropped. So when the winner
@@ -255,18 +342,19 @@ implementations cannot disagree about which records were "involved".
 
 #### 4.3 Other fields
 
-- `batch_id`: *b* for `BATCH:b`; the row's `settlement_batch_id` for `TXN:t` (null if none,
-  and null for an orphan key).
+- `batch_id`: names a batch of the gateway files, or is null. *b* for `BATCH:b`; the row's
+  `settlement_batch_id` for `TXN:t` (null for an unbatched refund). Null for every orphan
+  key, `TXN` or `BATCH`; the unknown reference is in `break_key`.
 - `valid_date`: for `TXN`, the row's business date (orphan: the earliest posting date of
   its journals). For `BATCH`, the batch's expected settlement date (orphan: the earliest of
   all its bank lines' value dates and all its journals' posting dates). C-8 converts a
   break's delta at the snapshot valid on this date.
 - `delta_amount`, `delta_currency`: exact decimals at the currency's minor units and the
   currency stated in the table, or both null.
-- `delta_days`: C3 only. It is the signed count of business days from the expected date
+- `delta_days` (of a finding): C3 only. It is the signed count of business days from the expected date
   *E* to the primary line's value date *V*: the number of business days *d* with
   min(*E*,*V*) < *d* ≤ max(*E*,*V*), negative when *V* < *E*.
-- `fx_snapshot_id`: D3 only.
+- `fx_snapshot_id` (of a finding): D3 only.
 - `contributing_findings`: section 4.1.
 
 #### 4.4 Tolerances (`run/tolerances.config.yaml`)
@@ -403,7 +491,9 @@ script avoids, because any one would break I-1:
   scales as `DECIMAL(38,0)`, which turns 2.345 into 2. Every branch is therefore cast to
   `DECIMAL(38,10)`.
 
-Contract violations (section 2) are not re-checked here; an unknown currency raises.
+Contract violations (section 2) are not re-checked here; an unknown currency raises. The
+script may therefore rely on every section 2 rule, for example that `fx_rate` is never empty
+where a check reads it.
 
 ```sql
 -- 6.1 Settings: tolerances from run/tolerances.config.yaml; GST is statutory (section 3).
@@ -455,8 +545,8 @@ CREATE TABLE business_calendar AS
 SELECT "date"::DATE AS day, is_business_day = 'true' AS is_business_day
 FROM read_csv('reference/business_calendar.csv', header = true, all_varchar = true);
 
-CREATE TABLE bank_gl_account AS  -- merchant -> GL code of its bank's settlement account
-SELECT m.merchant_id, a.gl_account_code
+CREATE TABLE merchant_bank AS  -- merchant -> its bank and the GL code of that bank's account
+SELECT m.merchant_id, a.bank, a.gl_account_code
 FROM read_csv('reference/merchants.csv', header = true, all_varchar = true) m
 JOIN read_csv('reference/bank_accounts.csv', header = true, all_varchar = true) a USING (bank);
 
@@ -466,7 +556,7 @@ FROM (SELECT filename, string_split(content, chr(13) || chr(10)) AS tags
       FROM read_text('ledgers/bank/bank_a_*.mt940'));
 
 CREATE TABLE bank_line AS
-SELECT regexp_extract(t.tag, '//(BRA[0-9]{11})$', 1) AS bank_ref,
+SELECT 'A_MT940' AS bank, regexp_extract(t.tag, '//(BRA[0-9]{11})$', 1) AS bank_ref,
        strptime(substr(t.tag, 5, 6), '%y%m%d')::DATE AS value_date,
        replace(regexp_extract(t.tag, 'C([0-9]+,[0-9]{2})NTRF', 1), ',', '.')::DECIMAL(38,10) AS amount,
        regexp_extract(t.tag, 'NTRF(SB[0-9]{8})//', 1) AS settlement_ref,
@@ -475,7 +565,7 @@ SELECT regexp_extract(t.tag, '//(BRA[0-9]{11})$', 1) AS bank_ref,
 FROM mt940_tag t JOIN mt940_tag i ON i.filename = t.filename AND i.n = t.n + 1  -- :61: then its :86:
 WHERE t.tag LIKE ':61:%'
 UNION ALL
-SELECT bank_ref, value_date::DATE, amount::DECIMAL(38,10), settlement_ref,
+SELECT 'B_CSV', bank_ref, value_date::DATE, amount::DECIMAL(38,10), settlement_ref,
        orig_currency, orig_amount::DECIMAL(38,10)
 FROM read_csv('ledgers/bank/bank_b_*.csv', header = true, all_varchar = true);
 
@@ -580,11 +670,13 @@ WHERE abs(j.amount - t.gross) > amount_tol(t.currency)
    OR j.currency <> t.currency
    OR j.fx_rate <> t.txn_mid
    OR j.fx_snapshot_id IS DISTINCT FROM (CASE WHEN t.currency = 'INR' THEN NULL ELSE t.txn_snapshot_id END)
-   OR j.functional <> money(t.gross * t.txn_mid, 'INR');
+   OR j.functional <> money(j.amount * j.fx_rate, 'INR');
 
 INSERT INTO findings  -- A5 orphan txn journal
 SELECT 'A5', 5, 'TXN:' || j.reference, 'TXN', 'UNEXPLAINED_BREAK', 'unexplained_amount_delta',
-       NULL, min(j.posting_date), sum(j.amount), any_value(j.currency), NULL, NULL
+       NULL, min(j.posting_date),
+       CASE WHEN count(DISTINCT j.currency) = 1 THEN sum(j.amount) END,
+       CASE WHEN count(DISTINCT j.currency) = 1 THEN any_value(j.currency) END, NULL, NULL
 FROM txn_journal j WHERE j.reference NOT IN (SELECT txn_id FROM txn) GROUP BY j.reference;
 ```
 
@@ -683,38 +775,45 @@ SELECT 'C6', 14, 'BATCH:' || l.settlement_ref, 'BATCH', 'UNEXPLAINED_BREAK',
        'unexplained_amount_delta', NULL, min(l.value_date), sum(l.amount), 'INR', NULL, NULL
 FROM bank_line l WHERE l.settlement_ref NOT IN (SELECT batch_id FROM batch)
 GROUP BY l.settlement_ref;
+
+INSERT INTO findings  -- C7 credited at a bank that is not the merchant's (primary line)
+SELECT 'C7', 15, 'BATCH:' || b.batch_id, 'BATCH', 'UNEXPLAINED_BREAK',
+       'unexplained_amount_delta', b.batch_id, b.expected_date, NULL, NULL, NULL, NULL
+FROM batch b JOIN primary_bank_line l ON l.settlement_ref = b.batch_id
+JOIN merchant_bank m ON m.merchant_id = b.merchant_id
+WHERE l.bank <> m.bank;
 ```
 
 ```sql
 -- 6.7 D: batch <-> SETTLEMENT journals (reference = batch_id).
 INSERT INTO findings  -- D1 missing
-SELECT 'D1', 15, 'BATCH:' || b.batch_id, 'BATCH', 'MISSING_LEG', 'missing_gl_leg', b.batch_id,
+SELECT 'D1', 16, 'BATCH:' || b.batch_id, 'BATCH', 'MISSING_LEG', 'missing_gl_leg', b.batch_id,
        b.expected_date, -b.net, b.currency, NULL, NULL
 FROM batch b WHERE b.batch_id NOT IN (SELECT batch_id FROM settlement_journal);
 
 INSERT INTO findings  -- D2 duplicate
-SELECT 'D2', 16, 'BATCH:' || b.batch_id, 'BATCH', 'DUPLICATE_POSTING', 'duplicate_gl_posting',
+SELECT 'D2', 17, 'BATCH:' || b.batch_id, 'BATCH', 'DUPLICATE_POSTING', 'duplicate_gl_posting',
        b.batch_id, any_value(b.expected_date),
        sum(s.bank_amount) - arg_min(s.bank_amount, s.journal_id), 'INR', NULL, NULL
 FROM batch b JOIN settlement_journal s USING (batch_id)
 GROUP BY b.batch_id HAVING count(*) > 1;
 
 INSERT INTO findings  -- D3 FX snapshot mismatch (primary journal)
-SELECT 'D3', 17, 'BATCH:' || b.batch_id, 'BATCH', 'FX_VARIANCE', 'fx_snapshot_mismatch',
+SELECT 'D3', 18, 'BATCH:' || b.batch_id, 'BATCH', 'FX_VARIANCE', 'fx_snapshot_mismatch',
        b.batch_id, b.expected_date,
        s.mdr_functional + s.gst_functional
          - money(s.mdr * f.mid_rate, 'INR') - money(s.gst * f.mid_rate, 'INR'),
        'INR', NULL, s.mdr_snapshot
 FROM batch b JOIN primary_journal s USING (batch_id)
 ASOF JOIN fx_snapshots f ON f.currency = b.currency AND s.posting_date >= f.valid_date
-WHERE b.currency <> 'INR' AND s.mdr_snapshot IS DISTINCT FROM f.snapshot_id;
+WHERE b.currency <> 'INR' AND s.currency = b.currency AND s.mdr_snapshot <> f.snapshot_id;
 
 INSERT INTO findings  -- D4 anything else differs from the expected settlement journal
-SELECT 'D4', 18, 'BATCH:' || b.batch_id, 'BATCH', 'UNEXPLAINED_BREAK',
+SELECT 'D4', 19, 'BATCH:' || b.batch_id, 'BATCH', 'UNEXPLAINED_BREAK',
        'unexplained_amount_delta', b.batch_id, b.expected_date, NULL, NULL, NULL, NULL
 FROM batch b
 JOIN primary_journal s USING (batch_id)
-JOIN bank_gl_account g ON g.merchant_id = b.merchant_id
+JOIN merchant_bank g ON g.merchant_id = b.merchant_id
 LEFT JOIN primary_bank_line l ON l.settlement_ref = b.batch_id
 LEFT JOIN fx_snapshots f ON f.snapshot_id = s.mdr_snapshot
 WHERE s.posting_date <> l.value_date
@@ -723,7 +822,7 @@ WHERE s.posting_date <> l.value_date
    OR s.currency <> b.currency
    OR abs(s.mdr - b.mdr) > amount_tol(b.currency) OR abs(s.gst - b.gst) > amount_tol(b.currency)
    OR abs(s.clearing + b.gross) > amount_tol(b.currency)
-   OR s.clearing_functional <> -b.functional
+   OR abs(s.clearing_functional + b.functional) > amount_tol('INR')
    OR s.gst_rate <> s.mdr_rate OR s.gst_snapshot IS DISTINCT FROM s.mdr_snapshot
    OR s.mdr_functional <> money(s.mdr * s.mdr_rate, 'INR')
    OR s.gst_functional <> money(s.gst * s.gst_rate, 'INR')
@@ -732,14 +831,14 @@ WHERE s.posting_date <> l.value_date
    OR (b.currency <> 'INR' AND s.mdr_rate IS DISTINCT FROM f.mid_rate);
 
 INSERT INTO findings  -- D5 orphan settlement journals
-SELECT 'D5', 19, 'BATCH:' || s.batch_id, 'BATCH', 'UNEXPLAINED_BREAK',
+SELECT 'D5', 20, 'BATCH:' || s.batch_id, 'BATCH', 'UNEXPLAINED_BREAK',
        'unexplained_amount_delta', NULL, min(s.posting_date), sum(s.bank_amount), 'INR', NULL, NULL
 FROM settlement_journal s WHERE s.batch_id NOT IN (SELECT batch_id FROM batch)
 GROUP BY s.batch_id;
 
 -- 6.8 E1: unbatched refunds that no C5 delta explains.
 INSERT INTO findings
-SELECT 'E1', 20, 'TXN:' || u.txn_id, 'TXN', 'UNEXPLAINED_BREAK', 'unexplained_amount_delta',
+SELECT 'E1', 21, 'TXN:' || u.txn_id, 'TXN', 'UNEXPLAINED_BREAK', 'unexplained_amount_delta',
        NULL, u.business_date, u.gross, u.currency, NULL, NULL
 FROM unbatched u WHERE u.txn_id NOT IN (SELECT refund_id FROM attribution);
 ```
@@ -817,7 +916,7 @@ journal has fewer than 10 lines.
   changes this ADR, the oracle and the generator together. The golden set records the ADR
   version through its source run.
 - `unexplained_amount_delta`, `missing_gl_leg` and `duplicate_gl_posting` double as the
-  fallback sub-types of their categories (A3–A5, B3, C5, C6, D1, D2, D4, D5, E1). The
+  fallback sub-types of their categories (A3–A5, B3, C5–C7, D1, D2, D4, D5, E1). The
   generator injects them only in the form of section 5. `SUBTYPE_KEY_KIND` in
   `ledgerproof.core.taxonomy` therefore states the *injected* key kind; a fallback can
   carry the other one.
@@ -857,3 +956,21 @@ journal has fewer than 10 lines.
   2–4 and the residual account (section 3). Account 1999 is `ASSET` (section 3). Contract
   violations are listed in full (section 2). An orphan `BATCH` key's `valid_date` is the
   earliest of all its dates (4.3, SQL 6.9).
+- **2026-12-17, independent authors (owner condition 2).** The oracle author and the author
+  of the hand-written casebook read this ADR without section 6 and listed every open
+  reading instead of choosing one. Both derived all 25 rows of section 4.5 and found no
+  difference. Their questions, and the answers now in the text:
+  - *Semantics changed.* A credit at a bank that is not the merchant's raised nothing: new
+    check C7. A4 and D4 compared functional amounts exactly, so any difference that the
+    amount tolerance accepts in A3 or D4 came back as A4 or D4: A4 now uses the line's own
+    amount, and D4's `1200` functional amount gets the tolerance. D3 applied the batch
+    currency's mid to lines in another currency: it now needs them in the batch currency. A5
+    added amounts of different currencies: its delta is now null when they differ.
+  - *Semantics stated.* Section 2 is a closed list with an error-or-break rule, window
+    completeness and eager lookups. Orphan keys never raise A2, C2 or D2 and have a null
+    `batch_id`. The break's `delta_days` and `fx_snapshot_id` are the winner's. D4 sums F(t)
+    over gateway rows. `5100` and `1300` on different snapshots are D4.
+  - *Contract clarified, formats unchanged.* `ledger-files.v1` now says that the expected
+    settlement date is T+`settlement_cycle_bd`, that a `:61:` value date is its statement's
+    date, that the settlement clearing line sums gateway rows, and that readers check the
+    contract as section 2 lists.

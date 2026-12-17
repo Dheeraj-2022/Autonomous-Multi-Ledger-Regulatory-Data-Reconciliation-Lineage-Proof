@@ -62,7 +62,7 @@ business date of every row in it. Rows are ordered by `txn_time_utc`, then
 | `gst_on_mdr` | GST charged on the MDR, in `currency`. `0.00` for `REFUND`. |
 | `net_amount` | `gross_amount - mdr_fee - gst_on_mdr`. |
 | `settlement_batch_id` | `SB` + 8 digits: the batch this row settles in. Empty for an unbatched refund. |
-| `expected_settlement_date` | The gateway's promised settlement date for the batch. Empty for an unbatched refund. |
+| `expected_settlement_date` | The gateway's promised settlement date for the batch: `business_date` + the merchant's `settlement_cycle_bd` business days (section 3). Empty for an unbatched refund. |
 
 How the gateway computes a row. Clean rows follow these rules exactly; which departures
 count as breaks is defined in ADR-0002, not here.
@@ -113,8 +113,8 @@ the statement window (empty statements included), in date order. A statement is:
 - `:28C:` `n` counts statements from 1, continuously across files.
 - Amounts in MT940 use a **comma** as decimal separator and always have 2 decimals
   (`1234,50`); balances are credit (`C`) balances.
-- `:61:` value date (`YYMMDD`) is the date the funds are credited; entry date (`MMDD`)
-  equals the value date. `C` means credit; every line is a credit. The customer reference
+- `:61:` value date (`YYMMDD`) is the date the funds are credited and equals the statement
+  date; entry date (`MMDD`) equals the value date. `C` means credit; every line is a credit. The customer reference
   is the settlement batch id and the bank reference follows `//`.
 - `:86:` `ORIG` and `RATE` appear only for a batch in a foreign currency: the batch net in
   its currency (dot decimal separator, 2 decimals) and the rate the bank applied
@@ -189,10 +189,11 @@ refund's negative gross reverses the entries.
 | 1 | bank's `gl_account_code` (`1101` or `1102`) | INR | credited INR amount | same | `1.000000` / empty |
 | 2 | `5100` MDR expense | batch | `+Σ mdr_fee` | `round_half_even(Σ mdr_fee × rate, 2)` | settlement rate |
 | 3 | `1300` GST input credit | batch | `+Σ gst_on_mdr` | `round_half_even(Σ gst_on_mdr × rate, 2)` | settlement rate |
-| 4 | `1200` Gateway clearing | batch | `-Σ gross_amount` | `-Σ F` of the batch's `GATEWAY_TXN` line 1 | empty / empty |
+| 4 | `1200` Gateway clearing | batch | `-Σ gross_amount` | `-Σ F` over the batch's gateway rows (`F` as above) | empty / empty |
 | 5 | `7100` FX gain/loss (foreign batch) or `1999` Suspense (INR batch) | INR | `-(sum of functional of lines 1-4)` | same | `1.000000` / empty |
 
-The sums run over the batch's gateway rows. The settlement rate is the mid of a snapshot
+The sums run over the batch's gateway rows, also when a row's own `GATEWAY_TXN` journal is
+missing, duplicated or wrong. The settlement rate is the mid of a snapshot
 the ERP chose; it is recorded in `fx_rate` and `fx_snapshot_id` (for INR batches,
 `1.000000` and empty). Line 5 is present only when its amount is not zero.
 
@@ -206,5 +207,7 @@ the ERP chose; it is recorded in `fx_rate` and `fx_snapshot_id` (for INR batches
 ## 8. Versioning
 
 Any change to a file name, column, order, format or meaning in this document is a new
-contract version (`ledger-files.v2.md`) with an ADR. Readers check nothing at run time
-beyond the header row, so a silent change would corrupt their results.
+contract version (`ledger-files.v2.md`) with an ADR. Nothing in a dataset names its
+contract version, so a silent change could corrupt a reader's results. Which rules of this
+contract the oracle enforces at run time, and which departures are breaks instead, is
+ADR-0002 section 2.
