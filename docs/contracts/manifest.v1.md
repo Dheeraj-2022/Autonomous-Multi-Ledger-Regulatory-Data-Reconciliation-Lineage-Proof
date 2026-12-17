@@ -35,7 +35,7 @@ The second group describes the injection.
 | `touched_refs` | list of string | Every gateway row, bank line and journal id the break touches, sorted. For a batch-level break this includes all rows of the batch and, for a netted refund, its row and journal. No ref occurs in two breaks (amendment A2). |
 | `root_cause_text` | string | One or two sentences that explain the break. |
 | `injection_params` | string | The injection's parameters as canonical JSON; amounts and rates are strings. |
-| `evidence_doc_ids` | list of string | The documents that concern the break. |
+| `evidence_doc_ids` | list of string | Every document filed with the break, decoys included, sorted. Empty when the run has no evidence. Rows of `manifest/documents.parquet` ([evidence.v1](evidence.v1.md)). |
 
 ## 2. `manifest/summary.json`
 

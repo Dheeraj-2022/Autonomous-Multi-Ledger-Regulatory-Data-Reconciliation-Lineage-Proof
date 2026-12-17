@@ -507,6 +507,20 @@ Variables, each typed and with descriptions and `validation` blocks where meanin
 - [ ] Tests: `test_pdf_fact_on_stated_page_and_line` (pypdf `extract_text` on the stated page contains `text_span`, and the line index matches the layout); `test_scanned_pdf_has_no_text_layer`; `test_eml_fact_line` (parse with `email.parser`; body line `line` equals `text_span`); `test_decoy_fraction_exact` (`|decoys/total − 0.10| ≤ 1/total`, and every decoy amount ≠ the break's true amount); `test_prompt_injection_fraction_exact_and_labelled`; `test_scanned_fraction_exact`; `test_every_break_has_docs_and_facts_except_unexplained`; `test_chaos_determinism_workers_1_vs_4` (identical `tree_sha256`).
 - [ ] Verify the pytest file PASS, then commit `feat(testing): synthetic evidence docs with decoys and labelled prompt-injection payloads`.
 
+**As built (Task 13).** The contract is [`docs/contracts/evidence.v1.md`](../contracts/evidence.v1.md). Modules are `evidence/{spec,text,planner,pdf_text,pdf_scanned,eml,render,manifest}.py`.
+- **Documents per break.** Every break gets one primary document of its sub-type's kind, plus an e-mail thread. Each carries one fact; `unexplained_amount_delta` documents carry none. Decoys are added on top so that they make up 10 % of all documents.
+- **A5 over the brief.**
+  - Scans render at 144 DPI, with glyphs on the cell grid and no rotation, so bounding boxes are exact.
+  - Pillow writes the scanned PDFs, because reportlab puts a `/Font` resource on every page.
+  - Pages are 595 × 842 pt, so every box is in whole points.
+- **Locators** are structs (`amount_locator`, `injection_locator`, `facts[].locator`) instead of the flat `injection_page`/`injection_line` of §5.3.
+- **Evidence is opt-in in `generate(..., evidence=True, workers=N)`.** The library tests stay fast, and `lp-chaos` defaults to `--evidence all` (Task 14).
+- **Determinism.** The workers 1 vs 4 test caught Pillow stamping wall-clock PDF dates. Both dates are now pinned to the document's own date.
+- **Evidence:**
+  - Seed 42 at 100K rows, with evidence on 8 workers, takes 26.6 s in total.
+  - It writes 1,111 documents (1,000 real and 111 decoys), 47 MB.
+  - The evidence package has 100 % line and branch coverage, and the `libs/testing` suite passes: 2,064 tests.
+
 ### Task 14: CLI, run summary and performance
 
 **Files:** `chaos_generator/cli.py` (`lp-chaos`), `run.py` additions. Tests: `test_chaos_cli.py`, `test_chaos_scale.py` (`@pytest.mark.slow`).

@@ -14,7 +14,7 @@ import itertools
 import shutil
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Final
@@ -27,6 +27,11 @@ from ledgerproof.testing.chaos_generator.config import (
     GeneratorConfig,
     load_tolerances_config,
 )
+from ledgerproof.testing.chaos_generator.evidence.manifest import write_documents_parquet
+from ledgerproof.testing.chaos_generator.evidence.planner import plan_documents
+from ledgerproof.testing.chaos_generator.evidence.render import render_all
+from ledgerproof.testing.chaos_generator.evidence.spec import DocumentRecord
+from ledgerproof.testing.chaos_generator.evidence.text import Parties
 from ledgerproof.testing.chaos_generator.gateway import batch_rows
 from ledgerproof.testing.chaos_generator.inject.allocation import select_targets
 from ledgerproof.testing.chaos_generator.inject.manifest import (
@@ -83,6 +88,7 @@ class RunSummary:
     gl_journals: int
     breaks: Mapping[str, int]  # sub-type -> injected breaks
     files: Mapping[str, str]  # posix relpath -> sha256 of every file written
+    documents: int = 0
 
 
 @dataclass(slots=True)
@@ -229,6 +235,25 @@ def _write_ledgers(run: _Run, plans: Sequence[BatchPlan], ledgers: Path) -> None
         raise GenerationError(msg)
 
 
+def _parties(ref: ReferenceData, plans: Sequence[BatchPlan]) -> dict[str, Parties]:
+    merchants = {m.merchant_id: m.merchant_name for m in ref.merchants}
+    return {
+        plan.batch_id: Parties(merchants[plan.merchant_id], ref.bank_account(plan.bank).bank_name)
+        for plan in plans
+    }
+
+
+def _with_documents(
+    breaks: Sequence[BreakRecord], documents: Sequence[DocumentRecord]
+) -> tuple[BreakRecord, ...]:
+    filed: dict[str, list[str]] = defaultdict(list)
+    for document in documents:
+        filed[document.break_id].append(document.doc_id)
+    return tuple(
+        replace(record, evidence_doc_ids=tuple(sorted(filed[record.break_id]))) for record in breaks
+    )
+
+
 def generate(
     seed: int,
     rows: int,
@@ -236,8 +261,14 @@ def generate(
     cfg: GeneratorConfig,
     *,
     tolerances_path: Path = DEFAULT_TOLERANCES,
+    evidence: bool = False,
+    workers: int = 1,
 ) -> RunSummary:
-    """Write the dataset for ``(seed, rows, cfg)`` under ``out`` (empty or absent)."""
+    """Write the dataset for ``(seed, rows, cfg)`` under ``out`` (empty or absent).
+
+    ``evidence`` also renders the documents of every break (``workers`` processes); without
+    it, ``manifest/documents.parquet`` has no rows and ``evidence/`` is not created.
+    """
     require_detectable(cfg, load_tolerances_config(tolerances_path))
     ref = build_reference(cfg, seed)
     targets = select_targets(plan_batches(cfg, ref, seed, rows), rows, cfg, ref.calendar, seed)
@@ -247,7 +278,13 @@ def generate(
     run = _Run(cfg, ref, seed, Injector(ref, cfg, targets, seed), out / "ledgers" / "gateway")
     _write_ledgers(run, targets.plans, out / "ledgers")
     breaks = number_breaks(run.labels)
+    documents: tuple[DocumentRecord, ...] = ()
+    if evidence:
+        specs = plan_documents(breaks, _parties(ref, targets.plans), cfg, seed)
+        documents = render_all(specs, out, workers)
+        breaks = _with_documents(breaks, documents)
     write_breaks_parquet(breaks, out / "manifest" / "breaks.parquet")
+    write_documents_parquet(documents, out / "manifest" / "documents.parquet")
     write_summary(breaks, RunTotals(rows, len(targets.plans)), out / "manifest" / "summary.json")
     return RunSummary(
         seed=seed,
@@ -257,4 +294,5 @@ def generate(
         gl_journals=run.gl_journals,
         breaks=dict(sorted(Counter(record.subtype.value for record in breaks).items())),
         files=file_hashes(out, lambda _: True),
+        documents=len(documents),
     )
