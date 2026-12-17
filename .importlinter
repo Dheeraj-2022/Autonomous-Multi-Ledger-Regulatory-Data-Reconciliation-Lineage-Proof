@@ -84,3 +84,27 @@ source_modules =
     ledgerproof.workflows
 forbidden_modules =
     ledgerproof.testing
+
+[importlinter:contract:oracle-independent]
+name = A9: the oracle shares no code with the generator, the casebook or the verifier, and reads no parquet manifest
+type = forbidden
+source_modules =
+    ledgerproof.testing.oracle
+forbidden_modules =
+    ledgerproof.testing.chaos_generator
+    ledgerproof.testing.casebook
+    ledgerproof.testing.verify
+    pyarrow
+    duckdb
+
+[importlinter:contract:casebook-independent]
+name = The casebook's expected breaks are hand-written: it imports no implementation of the rules
+type = forbidden
+source_modules =
+    ledgerproof.testing.casebook
+forbidden_modules =
+    ledgerproof.testing.oracle
+    ledgerproof.testing.chaos_generator
+    ledgerproof.testing.verify
+    pyarrow
+    duckdb

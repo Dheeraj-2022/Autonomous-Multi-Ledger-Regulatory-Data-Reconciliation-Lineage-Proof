@@ -469,6 +469,19 @@ Variables, each typed and with descriptions and `validation` blocks where meanin
 - [ ] Tests written first, from ADR-0002 and not from generator output: `test_oracle_handcrafted_<subtype>` × 12 (each a ~3-row hand-written dataset asserting exact key, category, sub-type, refs and delta); `test_oracle_precedence_duplicate_beats_timing`; `test_oracle_unattributed_unbatched_refund_is_unexplained`; `test_oracle_fx_at_exactly_25bps_is_clean`; `test_oracle_clean_handcrafted_zero_breaks`; `test_oracle_on_generated_clean_dataset_zero_breaks` (rows = 5,000, rate 0).
 - [ ] Verify the pytest files PASS and `oracle/checks.py` coverage is 100/100, then commit `feat(testing): independent oracle matcher implementing ADR-0002`.
 
+**As built (Task 11, with the A4 approval conditions):**
+- **Two independent authors.** Restricted subagents wrote `ledgerproof.testing.oracle` (from the ADR, the ledger-file contract, the tolerances config and schema, and the `libs/core` API only, with ADR §6 removed) and a hand-written casebook, `ledgerproof.testing.casebook`, with 135 cases (11 clean, 12 sub-type, 25 collision, 87 edge), each with the expected breaks worked out by hand. Their ADR questions were settled in ADR-0002's "Amendments 2026-12-17" before either author's code was accepted.
+- **Contracts.** `oracle-independent` and `casebook-independent` forbid each package from importing the other, the generator, `verify`, `pyarrow` or `duckdb`. Canary tests in `tools/tests/test_tools_import_contracts.py` prove that each forbidden import is reported.
+- **Comparing against the manifest is split out** into `ledgerproof.testing.verify`: its own parquet reader, `compare`, and the `lp-verify --dataset DIR` command (exit 0 exact, 1 differences, 2 unreadable dataset or manifest, 64 usage). `lp-oracle run` only reports breaks. This keeps `pyarrow` out of the oracle.
+- **Named tests.**
+  - `test_oracle_handcrafted[<subtype>]` ×12 and the four named cases live in `test_oracle_casebook.py`, and they run casebook cases.
+  - `test_oracle_on_generated_clean_dataset_zero_breaks` lives in `test_oracle_generated.py`.
+  - Collision condition 1: `test_collision_winner_follows_c2_and_every_loser_is_kept` reads all 25 rows of the ADR §4.5 matrix.
+- **Differential (condition 2).** `test_oracle_differential.py` checks that the ADR §6 SQL and the oracle agree on seeds 1-20 (4,000 rows, all 12 sub-types present) and on every casebook case. It also proves that a changed C-2 rule makes them disagree.
+- **Evidence:**
+  - At 100K rows, seed 42: 500 labelled breaks, 500 found, 0 missing, 0 extra, 0 mismatched. The oracle takes 9.0 s.
+  - The oracle, the casebook and `verify` have 100 % line and branch coverage.
+
 ### Task 12: Break injection and ground-truth manifest
 
 **Files:** `chaos_generator/inject/{allocation,subtypes,manifest}.py`. Tests: `test_chaos_allocation.py`, `test_chaos_injection.py`.

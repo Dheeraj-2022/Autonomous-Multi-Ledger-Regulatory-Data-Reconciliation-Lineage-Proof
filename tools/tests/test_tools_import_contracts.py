@@ -1,7 +1,7 @@
 """Import contracts must actually bite: a contract that cannot fail proves nothing.
 
-The canaries copy the REAL `agents-no-db-drivers` section from `.importlinter` into a
-throwaway config over a tiny namespace tree, plant a violation, and expect BROKEN.
+The canaries copy a REAL contract section from `.importlinter` into a throwaway config over
+a tiny namespace tree, plant a violation, and expect BROKEN.
 """
 
 from __future__ import annotations
@@ -43,8 +43,8 @@ def _real_config() -> configparser.ConfigParser:
     return parser
 
 
-def _canary(tmp_path: Path, files: dict[str, str]) -> Path:
-    """Write a namespace tree + a config holding the real agent contract."""
+def _canary(tmp_path: Path, files: dict[str, str], section: str = AGENT_SECTION) -> Path:
+    """Write a namespace tree + a config holding one real contract (default: the agents')."""
     src = tmp_path / "src"
     for rel, body in files.items():
         path = src / rel
@@ -57,7 +57,7 @@ def _canary(tmp_path: Path, files: dict[str, str]) -> Path:
         "root_packages": "\n" + "\n".join(roots),
         "include_external_packages": "True",
     }
-    canary[AGENT_SECTION] = dict(real[AGENT_SECTION])
+    canary[section] = dict(real[section])
     config = tmp_path / "canary.ini"
     with config.open("w", encoding="utf-8") as fh:
         canary.write(fh)
@@ -73,6 +73,8 @@ def test_real_contracts_are_all_kept() -> None:
         "core-is-leaf",
         "libs-not-services",
         "prod-no-testing",
+        "oracle-independent",
+        "casebook-independent",
     ):
         assert _real_config().has_section(f"importlinter:contract:{contract}")
 
@@ -120,5 +122,60 @@ def test_agents_contract_passes_clean_tree(tmp_path: Path) -> None:
             "ledgerproof/investigator/ok.py": "import decimal\n",
         },
     )
+    proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+INDEPENDENCE = {
+    "oracle": "importlinter:contract:oracle-independent",
+    "casebook": "importlinter:contract:casebook-independent",
+}
+
+
+@pytest.mark.parametrize(
+    ("author", "imported"),
+    [
+        ("oracle", "ledgerproof.testing.chaos_generator.fees"),
+        ("oracle", "ledgerproof.testing.casebook.model"),
+        ("oracle", "ledgerproof.testing.verify.compare"),
+        ("oracle", "pyarrow"),
+        ("casebook", "ledgerproof.testing.oracle.checks"),
+        ("casebook", "ledgerproof.testing.chaos_generator.fees"),
+        ("casebook", "duckdb"),
+    ],
+)
+def test_independence_contracts_reject_a_shared_import(
+    tmp_path: Path, author: str, imported: str
+) -> None:
+    """Plan A9: the oracle and the casebook must not lean on another implementation."""
+    files = {
+        "ledgerproof/testing/__init__.py": "",
+        f"ledgerproof/testing/{author}/__init__.py": "",
+        f"ledgerproof/testing/{author}/leak.py": f"import {imported}\n",
+    }
+    for package in ("chaos_generator", "casebook", "oracle", "verify"):
+        files.setdefault(f"ledgerproof/testing/{package}/__init__.py", "")
+    files["ledgerproof/testing/chaos_generator/fees.py"] = ""
+    files["ledgerproof/testing/casebook/model.py"] = ""
+    files["ledgerproof/testing/oracle/checks.py"] = ""
+    files["ledgerproof/testing/verify/compare.py"] = ""
+    config = _canary(tmp_path, files, INDEPENDENCE[author])
+    proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
+    assert proc.returncode != 0, proc.stdout
+    report = " ".join(proc.stdout.split())  # import-linter wraps long lines
+    assert f"ledgerproof.testing.{author}.leak -> {imported}" in report
+
+
+@pytest.mark.parametrize("author", sorted(INDEPENDENCE))
+def test_independence_contracts_pass_a_clean_tree(tmp_path: Path, author: str) -> None:
+    files = {
+        "ledgerproof/testing/__init__.py": "",
+        f"ledgerproof/testing/{author}/__init__.py": "",
+        f"ledgerproof/testing/{author}/ok.py": "import decimal\nimport ledgerproof.core\n",
+        "ledgerproof/core/__init__.py": "",
+    }
+    for package in ("chaos_generator", "casebook", "oracle", "verify"):
+        files.setdefault(f"ledgerproof/testing/{package}/__init__.py", "")
+    config = _canary(tmp_path, files, INDEPENDENCE[author])
     proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
