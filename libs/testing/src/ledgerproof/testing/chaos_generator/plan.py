@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Final
 
@@ -123,3 +123,29 @@ def plan_batches(cfg: GeneratorConfig, ref: ReferenceData, seed: int, rows: int)
         )
         next_txn += size
     return plans
+
+
+def take_rows(plans: Sequence[BatchPlan], rows: int) -> list[BatchPlan]:
+    """The same batches holding ``rows`` fewer rows, taken from the largest ones.
+
+    Only sizes and transaction numbers change. Injected refunds add rows outside any batch;
+    this keeps the dataset's row count exact.
+    """
+    spare = sum(plan.size - MIN_BATCH for plan in plans)
+    if rows > spare:
+        msg = f"cannot take {rows} rows: the batches hold only {spare} above {MIN_BATCH} each"
+        raise PlanError(msg)
+    sizes = [plan.size for plan in plans]
+    left = rows
+    while left:
+        largest = max(sizes)
+        for index, size in enumerate(sizes):
+            if left and size == largest:
+                sizes[index] -= 1
+                left -= 1
+    taken: list[BatchPlan] = []
+    next_txn = 1
+    for plan, size in zip(plans, sizes, strict=True):
+        taken.append(replace(plan, size=size, first_txn_number=next_txn))
+        next_txn += size
+    return taken

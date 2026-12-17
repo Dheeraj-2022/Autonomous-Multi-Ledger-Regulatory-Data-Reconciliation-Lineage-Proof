@@ -233,6 +233,9 @@ class GeneratorConfig(_Frozen):
             problems.append("mdr_bps_range: lo > hi")
         if self.fx_clean_spread_bps[0] > self.fx_clean_spread_bps[1]:
             problems.append("fx_clean_spread_bps: lo > hi")
+        only = self.only_subtypes
+        if only is not None and (not only or len(set(only)) != len(only)):
+            problems.append("only_subtypes must be null or a non-empty list of distinct names")
         if problems:
             raise ValueError("; ".join(problems))
         return self
