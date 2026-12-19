@@ -173,3 +173,11 @@ def test_ci_runs_no_inline_secrets_or_curl_pipes(workflow: dict[str, Any]) -> No
     assert "pull_request_target" not in text
     for line in run_lines(workflow):
         assert not re.search(r"curl[^|]*\|\s*(ba)?sh", line), line
+
+
+def test_ci_test_job_uses_the_ci_hypothesis_profile(workflow: dict[str, Any]) -> None:
+    """A11 review: conftest's 1,000-example `ci` profile was never selected on CI."""
+    job = workflow["jobs"]["test"]
+    assert job["env"]["HYPOTHESIS_PROFILE"] == "ci"
+    conftest = (ROOT / "conftest.py").read_text(encoding="utf-8")
+    assert 'register_profile(\n    "ci",' in conftest
