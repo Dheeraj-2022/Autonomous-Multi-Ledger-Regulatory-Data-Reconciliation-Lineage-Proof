@@ -4,7 +4,7 @@
 # `pnpm ...`) so it runs unchanged under cmd.exe (GnuWin32 make 3.81 on Windows)
 # and sh (GNU make 4.x on CI). All logic lives in tools/*.py. Never use
 # $(CURDIR) or $(MAKE) in recipes: the repo path and make's own path may
-# contain spaces and '&'. Targets whose task has not landed fail with exit 2.
+# contain spaces and '&'.
 
 UV := uv run --frozen
 
@@ -74,4 +74,4 @@ secrets-scan: ## gitleaks over the full git history (pinned, offline container, 
 	$(UV) python -m tools.gitleaks
 
 gate-L00: ## L00 exit gate; writes out/gates/L00-report.json
-	$(UV) python -m tools.todo 16
+	$(UV) python -m tools.gates.l00

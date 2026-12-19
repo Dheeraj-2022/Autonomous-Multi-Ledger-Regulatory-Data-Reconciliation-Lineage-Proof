@@ -1,4 +1,4 @@
-"""Tests for the small Makefile helper tools: ts, todo, make_help."""
+"""Tests for the small Makefile helper tools: ts, make_help."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import make_help, todo, ts
+from tools import make_help, ts
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,16 +38,17 @@ def test_ts_main_propagates_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ts.main(["lint"]) == 3
 
 
-def test_todo_exits_2_and_names_task(capsys: pytest.CaptureFixture[str]) -> None:
-    assert todo.main(["6"]) == 2
-    assert "Task 6" in capsys.readouterr().err
-
-
 def test_make_help_lists_documented_targets(capsys: pytest.CaptureFixture[str]) -> None:
     assert make_help.main([str(ROOT / "Makefile")]) == 0
     out = capsys.readouterr().out
     for target in ("up", "down", "check", "test", "fmt", "gate-L00"):
         assert f"  {target} " in out or f"  {target}\t" in out or f"\n  {target}" in out
+
+
+def test_no_make_target_is_a_placeholder() -> None:
+    """Plan Task 16: every L00 target is implemented, so tools.todo is gone."""
+    assert "tools.todo" not in (ROOT / "Makefile").read_text("utf-8")
+    assert not (ROOT / "tools" / "todo.py").exists()
 
 
 def test_make_help_parses_targets(tmp_path: Path) -> None:
