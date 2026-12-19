@@ -15,6 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
+lp-chaos = "ledgerproof.testing.chaos_generator.cli:main"
 lp-oracle = "ledgerproof.testing.oracle.cli:main"
 lp-verify = "ledgerproof.testing.verify.cli:main"
 

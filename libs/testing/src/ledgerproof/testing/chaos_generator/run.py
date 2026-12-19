@@ -60,6 +60,7 @@ from ledgerproof.testing.chaos_generator.postings import (
 )
 from ledgerproof.testing.chaos_generator.reference import ReferenceData, build_reference
 from ledgerproof.testing.chaos_generator.reference_files import write_reference
+from ledgerproof.testing.chaos_generator.run_record import RUN_JSON, run_record, write_run_json
 from ledgerproof.testing.chaos_generator.treehash import file_hashes
 
 DEFAULT_TOLERANCES: Final = REPO_ROOT / "config" / "recon" / "tolerances.v1.yaml"
@@ -87,7 +88,7 @@ class RunSummary:
     bank_lines: int
     gl_journals: int
     breaks: Mapping[str, int]  # sub-type -> injected breaks
-    files: Mapping[str, str]  # posix relpath -> sha256 of every file written
+    files: Mapping[str, str]  # posix relpath -> sha256 of every file written but run.json
     documents: int = 0
 
 
@@ -268,6 +269,7 @@ def generate(
 
     ``evidence`` also renders the documents of every break (``workers`` processes); without
     it, ``manifest/documents.parquet`` has no rows and ``evidence/`` is not created.
+    ``run.json`` is written last, so a dataset without it is incomplete.
     """
     require_detectable(cfg, load_tolerances_config(tolerances_path))
     ref = build_reference(cfg, seed)
@@ -286,6 +288,8 @@ def generate(
     write_breaks_parquet(breaks, out / "manifest" / "breaks.parquet")
     write_documents_parquet(documents, out / "manifest" / "documents.parquet")
     write_summary(breaks, RunTotals(rows, len(targets.plans)), out / "manifest" / "summary.json")
+    files = file_hashes(out, lambda relpath: relpath != RUN_JSON)
+    write_run_json(run_record(seed=seed, rows=rows, evidence=evidence, out=out, files=files), out)
     return RunSummary(
         seed=seed,
         rows=rows,
@@ -293,6 +297,6 @@ def generate(
         bank_lines=run.bank_lines,
         gl_journals=run.gl_journals,
         breaks=dict(sorted(Counter(record.subtype.value for record in breaks).items())),
-        files=file_hashes(out, lambda _: True),
+        files=files,
         documents=len(documents),
     )

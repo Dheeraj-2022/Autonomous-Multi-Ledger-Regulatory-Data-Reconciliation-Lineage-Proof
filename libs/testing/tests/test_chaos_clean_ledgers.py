@@ -687,7 +687,8 @@ def test_summary_counts_and_file_hashes(ds: Dataset) -> None:
     assert (summary.seed, summary.rows) == (ds.seed, ds.rows)
     assert summary.bank_lines == len(ds.bank_lines())
     files = sorted(p.relative_to(ds.root).as_posix() for p in ds.root.rglob("*") if p.is_file())
-    assert sorted(summary.files) == files
+    assert "run.json" in files  # written last; it hashes every other file
+    assert sorted(summary.files) == [name for name in files if name != "run.json"]
     for relpath, digest in summary.files.items():
         assert hashlib.sha256((ds.root / relpath).read_bytes()).hexdigest() == digest
 

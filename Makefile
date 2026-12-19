@@ -65,7 +65,7 @@ nuke: ## stop the local stack and delete its volumes
 	$(UV) python -m tools.stack down --volumes
 
 generate: ## chaos dataset: seed 42, 100K rows
-	$(UV) python -m tools.todo 14
+	$(UV) lp-chaos generate --seed 42 --rows 100000 --force
 
 audit: ## dependency vulnerability audit (pip-audit over the hashed lock export + pnpm audit)
 	$(UV) python -m tools.audit

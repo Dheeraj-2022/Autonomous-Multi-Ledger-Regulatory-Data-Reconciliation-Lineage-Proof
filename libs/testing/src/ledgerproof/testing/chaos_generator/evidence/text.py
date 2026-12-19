@@ -150,7 +150,7 @@ Facts = tuple[tuple[str, str], ...]
 
 
 def _facts(record: BreakRecord, ref: str) -> tuple[Facts, Facts]:  # noqa: PLR0911 (one per sub-type)
-    p = json.loads(record.injection_params)
+    p = json.loads(record.injection_params, parse_float=Decimal)
     exposure = amount_text(record.exposure_amount, record.exposure_currency)
     match record.subtype:
         case _S.SETTLEMENT_LAG_T_PLUS_2 | _S.SETTLEMENT_LAG_CROSS_MONTH:

@@ -88,7 +88,12 @@ def _positive_decimal(value: object) -> Decimal:
     return result
 
 
-_AS_STRING = PlainSerializer(str, return_type=str)
+def _plain(value: Decimal) -> str:
+    """Positional notation: ``str`` would write ``0E-7``, which the schema patterns reject."""
+    return format(value, "f")
+
+
+_AS_STRING = PlainSerializer(_plain, return_type=str)
 
 #: A decimal string in 0..1, e.g. "0.005".
 Fraction: TypeAlias = Annotated[  # noqa: UP040 -- ADR-0001 addendum 2 (no PEP 695)
