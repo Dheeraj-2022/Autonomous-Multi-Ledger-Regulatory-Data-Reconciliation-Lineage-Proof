@@ -1,0 +1,103 @@
+{
+  "$defs": {
+    "ThresholdDerivation": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "title": "Amount",
+          "type": "string"
+        },
+        "currency": {
+          "pattern": "^[A-Z]{3}$",
+          "title": "Currency",
+          "type": "string"
+        },
+        "mid_rate": {
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "title": "Mid Rate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "currency",
+        "mid_rate"
+      ],
+      "title": "ThresholdDerivation",
+      "type": "object"
+    },
+    "Tier": {
+      "additionalProperties": false,
+      "properties": {
+        "tier": {
+          "pattern": "^[A-Z]+$",
+          "title": "Tier",
+          "type": "string"
+        },
+        "up_to": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Up To"
+        }
+      },
+      "required": [
+        "tier",
+        "up_to"
+      ],
+      "title": "Tier",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Amendment A7 and C-8: the write threshold, re-derived on load, and labelling tiers.",
+  "properties": {
+    "config_id": {
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "title": "Config Id",
+      "type": "string"
+    },
+    "reporting_currency": {
+      "const": "INR",
+      "title": "Reporting Currency",
+      "type": "string"
+    },
+    "threshold_derivation": {
+      "$ref": "#/$defs/ThresholdDerivation"
+    },
+    "tiers": {
+      "items": {
+        "$ref": "#/$defs/Tier"
+      },
+      "title": "Tiers",
+      "type": "array"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "write_auto_threshold": {
+      "pattern": "^[0-9]+(\\.[0-9]+)?$",
+      "title": "Write Auto Threshold",
+      "type": "string"
+    }
+  },
+  "required": [
+    "config_id",
+    "version",
+    "reporting_currency",
+    "write_auto_threshold",
+    "threshold_derivation",
+    "tiers"
+  ],
+  "title": "MaterialityConfig",
+  "type": "object"
+}

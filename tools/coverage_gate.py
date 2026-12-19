@@ -1,7 +1,7 @@
 """Coverage gate (CLAUDE.md section 6).
 
 * Overall: >= 90 % of (lines + branches) across everything coverage measured.
-* Strict set (money, hash and oracle-check paths): 100 % lines AND 100 % branches.
+* Strict set (money, hash, oracle-check and policy paths): 100 % lines AND 100 % branches.
   A strict file that exists on disk but is missing from the report fails, because it
   was never imported by any test. A strict file not yet written is ignored until it lands.
 
@@ -28,6 +28,7 @@ STRICT_FILES: tuple[str, ...] = (
     "libs/core/src/ledgerproof/core/hashing.py",
     "libs/testing/src/ledgerproof/testing/chaos_generator/fees.py",
     "libs/testing/src/ledgerproof/testing/oracle/checks.py",
+    "libs/testing/src/ledgerproof/testing/golden/labeling.py",
 )
 
 

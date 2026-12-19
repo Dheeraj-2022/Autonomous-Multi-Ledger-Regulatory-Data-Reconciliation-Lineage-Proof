@@ -102,6 +102,8 @@ def test_default_strict_set_names_money_hash_and_oracle_paths() -> None:
         "fees.py",
         "checks.py",
     } <= names
+    # Policy paths (CLAUDE.md section 6): the golden verdict rule and its FX conversion.
+    assert "libs/testing/src/ledgerproof/testing/golden/labeling.py" in coverage_gate.STRICT_FILES
 
 
 def test_main_reads_report_file(

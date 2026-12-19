@@ -75,6 +75,7 @@ def test_real_contracts_are_all_kept() -> None:
         "prod-no-testing",
         "oracle-independent",
         "casebook-independent",
+        "golden-from-ground-truth",
     ):
         assert _real_config().has_section(f"importlinter:contract:{contract}")
 
@@ -129,6 +130,7 @@ def test_agents_contract_passes_clean_tree(tmp_path: Path) -> None:
 INDEPENDENCE = {
     "oracle": "importlinter:contract:oracle-independent",
     "casebook": "importlinter:contract:casebook-independent",
+    "golden": "importlinter:contract:golden-from-ground-truth",
 }
 
 
@@ -139,6 +141,12 @@ INDEPENDENCE = {
         ("oracle", "ledgerproof.testing.casebook.model"),
         ("oracle", "ledgerproof.testing.verify.compare"),
         ("oracle", "pyarrow"),
+        ("oracle", "ledgerproof.testing.golden.build"),
+        ("casebook", "ledgerproof.testing.golden.build"),
+        ("golden", "ledgerproof.testing.oracle.checks"),
+        ("golden", "ledgerproof.testing.casebook.model"),
+        ("golden", "ledgerproof.testing.verify.compare"),
+        ("golden", "duckdb"),
         ("casebook", "ledgerproof.testing.oracle.checks"),
         ("casebook", "ledgerproof.testing.chaos_generator.fees"),
         ("casebook", "duckdb"),
@@ -147,18 +155,20 @@ INDEPENDENCE = {
 def test_independence_contracts_reject_a_shared_import(
     tmp_path: Path, author: str, imported: str
 ) -> None:
-    """Plan A9: the oracle and the casebook must not lean on another implementation."""
+    """Plan A9: the oracle and the casebook must not lean on another implementation, and
+    golden labels come from the generator's ground truth, never from a reconciler."""
     files = {
         "ledgerproof/testing/__init__.py": "",
         f"ledgerproof/testing/{author}/__init__.py": "",
         f"ledgerproof/testing/{author}/leak.py": f"import {imported}\n",
     }
-    for package in ("chaos_generator", "casebook", "oracle", "verify"):
+    for package in ("chaos_generator", "casebook", "oracle", "verify", "golden"):
         files.setdefault(f"ledgerproof/testing/{package}/__init__.py", "")
     files["ledgerproof/testing/chaos_generator/fees.py"] = ""
     files["ledgerproof/testing/casebook/model.py"] = ""
     files["ledgerproof/testing/oracle/checks.py"] = ""
     files["ledgerproof/testing/verify/compare.py"] = ""
+    files["ledgerproof/testing/golden/build.py"] = ""
     config = _canary(tmp_path, files, INDEPENDENCE[author])
     proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
     assert proc.returncode != 0, proc.stdout
@@ -174,7 +184,7 @@ def test_independence_contracts_pass_a_clean_tree(tmp_path: Path, author: str) -
         f"ledgerproof/testing/{author}/ok.py": "import decimal\nimport ledgerproof.core\n",
         "ledgerproof/core/__init__.py": "",
     }
-    for package in ("chaos_generator", "casebook", "oracle", "verify"):
+    for package in ("chaos_generator", "casebook", "oracle", "verify", "golden"):
         files.setdefault(f"ledgerproof/testing/{package}/__init__.py", "")
     config = _canary(tmp_path, files, INDEPENDENCE[author])
     proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)

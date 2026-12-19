@@ -94,6 +94,7 @@ forbidden_modules =
     ledgerproof.testing.chaos_generator
     ledgerproof.testing.casebook
     ledgerproof.testing.verify
+    ledgerproof.testing.golden
     pyarrow
     duckdb
 
@@ -106,5 +107,17 @@ forbidden_modules =
     ledgerproof.testing.oracle
     ledgerproof.testing.chaos_generator
     ledgerproof.testing.verify
+    ledgerproof.testing.golden
     pyarrow
+    duckdb
+
+[importlinter:contract:golden-from-ground-truth]
+name = Golden labels come from the generator's ground truth and the A7 rule, never from a reconciler
+type = forbidden
+source_modules =
+    ledgerproof.testing.golden
+forbidden_modules =
+    ledgerproof.testing.oracle
+    ledgerproof.testing.casebook
+    ledgerproof.testing.verify
     duckdb
