@@ -76,6 +76,8 @@ def test_real_contracts_are_all_kept() -> None:
         "oracle-independent",
         "casebook-independent",
         "golden-from-ground-truth",
+        "generator-independent",
+        "verify-own-reader",
     ):
         assert _real_config().has_section(f"importlinter:contract:{contract}")
 
@@ -131,6 +133,8 @@ INDEPENDENCE = {
     "oracle": "importlinter:contract:oracle-independent",
     "casebook": "importlinter:contract:casebook-independent",
     "golden": "importlinter:contract:golden-from-ground-truth",
+    "chaos_generator": "importlinter:contract:generator-independent",
+    "verify": "importlinter:contract:verify-own-reader",
 }
 
 
@@ -150,13 +154,22 @@ INDEPENDENCE = {
         ("casebook", "ledgerproof.testing.oracle.checks"),
         ("casebook", "ledgerproof.testing.chaos_generator.fees"),
         ("casebook", "duckdb"),
+        ("chaos_generator", "ledgerproof.testing.oracle.checks"),
+        ("chaos_generator", "ledgerproof.testing.casebook.model"),
+        ("chaos_generator", "ledgerproof.testing.verify.compare"),
+        ("chaos_generator", "duckdb"),
+        ("verify", "ledgerproof.testing.chaos_generator.fees"),
+        ("verify", "ledgerproof.testing.golden.build"),
+        ("verify", "ledgerproof.testing.casebook.model"),
     ],
 )
 def test_independence_contracts_reject_a_shared_import(
     tmp_path: Path, author: str, imported: str
 ) -> None:
-    """Plan A9: the oracle and the casebook must not lean on another implementation, and
-    golden labels come from the generator's ground truth, never from a reconciler."""
+    """Plan A9, both directions: the oracle and the casebook must not lean on another
+    implementation, the generator must not lean on a reconciler to make its labels, verify
+    reads the manifest with its own reader, and golden labels come from the generator's
+    ground truth, never from a reconciler."""
     files = {
         "ledgerproof/testing/__init__.py": "",
         f"ledgerproof/testing/{author}/__init__.py": "",

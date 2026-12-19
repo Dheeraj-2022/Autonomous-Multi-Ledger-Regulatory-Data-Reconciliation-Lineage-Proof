@@ -121,3 +121,24 @@ forbidden_modules =
     ledgerproof.testing.casebook
     ledgerproof.testing.verify
     duckdb
+
+[importlinter:contract:generator-independent]
+name = A9, other direction: the generator labels breaks by construction, never by asking a reconciler or the verifier
+type = forbidden
+source_modules =
+    ledgerproof.testing.chaos_generator
+forbidden_modules =
+    ledgerproof.testing.oracle
+    ledgerproof.testing.casebook
+    ledgerproof.testing.verify
+    duckdb
+
+[importlinter:contract:verify-own-reader]
+name = lp-verify reads the manifest with its own parquet reader, sharing no code with the generator that wrote it
+type = forbidden
+source_modules =
+    ledgerproof.testing.verify
+forbidden_modules =
+    ledgerproof.testing.chaos_generator
+    ledgerproof.testing.golden
+    ledgerproof.testing.casebook
