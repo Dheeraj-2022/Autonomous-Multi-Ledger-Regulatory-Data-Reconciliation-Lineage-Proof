@@ -32,7 +32,7 @@
 |---|---|---|---|
 | 0 images | every pinned image present | **PASS**: 11 images | `make gate-L00` |
 | 1 stack | healthy < 180 s | **PASS**: 49.3 s cold, 5.8 s warm | `make gate-L00` |
-| 2 check | `make check` green | **partial** | Run as separate commands: ruff and format clean; import contracts 7 kept, 0 broken; semgrep 0 findings; mypy --strict clean (163 files). Task suites green: CLI 138, golden + contracts 100, gate 21. **Not yet run under the gate:** the full unit suite + coverage gate, eslint/tsc, actionlint and the integration tests. |
+| 2 check | `make check` green | **partial** | Run as separate commands: ruff and format clean; import contracts 9 kept, 0 broken; semgrep 0 findings; mypy --strict clean (162 files) (re-run 2026-12-19 after the A11 fixes). Task suites green: CLI 138, golden + contracts 100, gate 21. **Not yet run under the gate:** the full unit suite + coverage gate, eslint/tsc, actionlint and the integration tests. |
 | 3 generate | 100K rows, seed 42, < 60 s | **PASS**: 35.6 s with evidence (1,111 documents) | `lp-chaos generate --seed 42 --rows 100000 --force` |
 | 4 verify | recall 100 %, 0 extra | **PASS**: 500/500, missing 0, extra 0, mismatched 0 | `lp-verify --dataset out/chaos/seed-42-rows-100000` |
 | 5 determinism | second run, same tree hash | **not run at 100K**. Same-seed byte identity is tested at 2,500 rows (CLI, workers 1 vs 3) and 5,000 rows (library). | `test_chaos_determinism_cli_same_seed` |
@@ -54,7 +54,18 @@ gate-L00`). Both are owner-scheduled, because these runs are long on this machin
    yet. Run it on CI or a larger host (`make test-slow`).
 3. **CI has never run.** Nothing has been pushed yet (plan D7/R12), so every CI job,
    including the gate-L00 job, is unproven on GitHub runners.
-4. **The final whole-branch review (plan A11) is still owed.** It reviews Tasks 0–16.
+4. **Done: the final whole-branch review (plan A11), 2026-12-19.** Four confirmed findings
+   were fixed test-first:
+   - a Decimal canonical-form hash collision (`1E-1000000` hashed like `0`; see the
+     ADR-0003 amendment);
+   - the one-way oracle independence contract (now 9 contracts);
+   - break and decoy counts computed in Python's default 28-digit context;
+   - CI not using the 1,000-example Hypothesis profile.
+
+   Details are in the plan's Task 16 as-built note. Default-config generator outputs and
+   golden v1 are unchanged by these fixes.
+5. **`make gate-L00` has not yet run to completion, from the working copy or from a clean
+   clone.** This is the only open L00 exit item. The owner scheduled it for later.
 
 ## Next layer
 

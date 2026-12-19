@@ -561,6 +561,17 @@ Variables, each typed and with descriptions and `validation` blocks where meanin
 - [ ] Write `docs/STATUS.md` (layer table: L00 done with gate evidence links, known gaps, next layer). Commit `chore(gate): make gate-L00 and STATUS update`.
 - [ ] Final whole-branch review, then the REPORT (CLAUDE.md §5.7).
 
+**As built (Task 16, 2026-12-19):**
+- **The gate.** `tools/gates/l00.py` runs step 0 (the A6 image check) and then steps 1–7. Step 4 uses `lp-verify` (section 8), because `lp-oracle` only reports breaks. Output streams to the console and to `out/gates/L00-gate.log`. The report is `gate-report.v1` JSON, with the HEAD SHA instead of a timestamp. The decision logic is pure and covered by 21 tests in `test_tools_gate_l00.py`. `RealSteps`, which runs the real commands, is `# pragma: no cover`, so only a full gate run exercises it.
+- **`--scope all` was not added.** Coverage `source` already spans `libs/*/src`, `services` and `tools`, so the default scope is "all". The integration tests exercise the Docker stack, not `src` code, so `make test` measures coverage over the unit and property suites only. This drift from the interface above is deliberate.
+- **The A11 whole-branch review was done by a fresh, read-only reviewer.** Its confirmed findings were each fixed test-first, one commit per fix:
+  1. `canonical_decimal_str` normalized with the default `Emin`, so `1E-1000000` hashed like `0` (I-5). It now normalizes exactly and rejects exponents beyond 10^±1000. See the ADR-0003 amendment of 2026-12-19.
+  2. `oracle-independent` was one-way. Two new contracts make it two-way: `generator-independent` and `verify-own-reader`. There are now 9 contracts.
+  3. The break and decoy counts were multiplied in the default 28-digit context, and the batch cap used `int()` as a floor. `fees.fraction_of`, `fees.floor_fraction_of` and `planner.decoy_count` now compute on the exact rational. Default-config outputs are unchanged.
+  4. CI never selected the 1,000-example `ci` Hypothesis profile. The `test` job now sets it.
+- **Not fixed (minor):** `Any` appears in some `tools/` helper signatures (`coverage_gate`, `check_compose`). These are dev tools, not public library signatures.
+- **Still owed:** a complete `make gate-L00` run and the clean-clone run. The owner scheduled both for later.
+
 ---
 
 ## 8. Exact gate commands
