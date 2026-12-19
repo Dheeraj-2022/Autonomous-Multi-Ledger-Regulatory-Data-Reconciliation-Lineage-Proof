@@ -181,3 +181,45 @@ def test_divide_round_half_even_matches_a_high_precision_reference(
             Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN
         )
     assert result == ref
+
+
+# 31 significant digits: in Python's default 28-digit context, ``x * 3`` rounds up to
+# 1.5000000000000000000000000000 (then half-even -> 2) and ``y * 4`` up to 1 (A11 review).
+JUST_BELOW_HALF = Decimal("0.4999999999999999999999999999999")
+JUST_BELOW_QUARTER = Decimal("0.2499999999999999999999999999999")
+
+
+@pytest.mark.parametrize(
+    ("fraction", "whole", "expected"),
+    [
+        (Decimal("0.005"), 100_000, 500),
+        (Decimal("0.005"), 500, 2),  # 2.5 -> even 2
+        (Decimal("0.005"), 700, 4),  # 3.5 -> even 4
+        (Decimal(0), 9, 0),
+        (Decimal(1), 9, 9),
+        (JUST_BELOW_HALF, 3, 1),
+        (Decimal("0.5000000000000000000000000000001"), 3, 2),
+    ],
+)
+def test_fraction_of_rounds_half_even_exactly(fraction: Decimal, whole: int, expected: int) -> None:
+    assert fees.fraction_of(fraction, whole) == expected
+
+
+@pytest.mark.parametrize(
+    ("fraction", "whole", "expected"),
+    [
+        (Decimal("0.25"), 347, 86),  # 86.75 -> 86
+        (Decimal("0.25"), 4, 1),
+        (JUST_BELOW_QUARTER, 4, 0),
+        (Decimal(0), 9, 0),
+    ],
+)
+def test_floor_fraction_of_floors_exactly(fraction: Decimal, whole: int, expected: int) -> None:
+    assert fees.floor_fraction_of(fraction, whole) == expected
+
+
+def test_fraction_helpers_reject_non_finite() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        fees.fraction_of(Decimal("NaN"), 3)
+    with pytest.raises(ValueError, match="finite"):
+        fees.floor_fraction_of(Decimal("Infinity"), 3)

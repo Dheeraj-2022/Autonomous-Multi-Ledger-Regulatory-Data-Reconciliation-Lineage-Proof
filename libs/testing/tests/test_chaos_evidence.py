@@ -28,7 +28,7 @@ from ledgerproof.testing.chaos_generator.evidence.manifest import (
     DOCUMENTS_SCHEMA,
     read_documents_parquet,
 )
-from ledgerproof.testing.chaos_generator.evidence.planner import plan_documents
+from ledgerproof.testing.chaos_generator.evidence.planner import count, decoy_count, plan_documents
 from ledgerproof.testing.chaos_generator.evidence.spec import (
     COLUMNS,
     LINES,
@@ -462,3 +462,26 @@ def test_similar_name_differs_but_stays_close() -> None:
 def test_reading_another_parquet_as_documents_is_refused(ev: Evidence) -> None:
     with pytest.raises(ValueError, match="documents schema"):
         read_documents_parquet(ev.root / "manifest" / "breaks.parquet")
+
+
+# 31 significant digits: Python's default 28-digit context rounded these products (A11).
+@pytest.mark.parametrize(
+    ("fraction", "whole", "expected"),
+    [(Decimal("0.10"), 1000, 100), (Decimal("0.4999999999999999999999999999999"), 3, 1)],
+)
+def test_planner_count_is_exact(fraction: Decimal, whole: int, expected: int) -> None:
+    assert count(fraction, whole) == expected
+
+
+@pytest.mark.parametrize(
+    ("fraction", "real", "expected"),
+    [
+        (Decimal("0.10"), 1000, 111),  # 100/0.9 = 111.1 -> 111 (seed 42: 1,000 real + 111)
+        (Decimal(0), 1000, 0),
+        (Decimal("0.5"), 3, 3),
+        # f*real/(1-f) is just below 2.5 exactly; the default 28-digit context made it 3.
+        (Decimal("0.3333333333333333333333333333333"), 5, 2),
+    ],
+)
+def test_decoy_count_is_exact(fraction: Decimal, real: int, expected: int) -> None:
+    assert decoy_count(fraction, real) == expected

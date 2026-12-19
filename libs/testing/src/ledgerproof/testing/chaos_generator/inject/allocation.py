@@ -20,7 +20,6 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 from typing import Final
 
 from ledgerproof.core.taxonomy import SUBTYPE_KEY_KIND, BreakSubtype, KeyKind
@@ -83,10 +82,11 @@ def allocate(*, rows: int, batches: int, cfg: GeneratorConfig) -> dict[BreakSubt
     batch_level = [s for s in subtypes if _is_batch_level(s)]
     txn_level = [s for s in subtypes if not _is_batch_level(s)]
     counts = dict.fromkeys(subtypes, cfg.min_per_subtype)
-    events = int(fees.divide_round_half_even(cfg.injection_rate * rows, Decimal(1), 0))
+    events = fees.fraction_of(cfg.injection_rate, rows)
     remainder = max(0, events - sum(counts.values()))
     if batch_level:
-        room = int(cfg.max_broken_batch_fraction * batches) - len(batch_level) * cfg.min_per_subtype
+        cap = fees.floor_fraction_of(cfg.max_broken_batch_fraction, batches)
+        room = cap - len(batch_level) * cfg.min_per_subtype
         extra = min(remainder // len(subtypes), max(0, room) // len(batch_level))
         for subtype in batch_level:
             counts[subtype] += extra

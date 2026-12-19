@@ -283,3 +283,10 @@ def test_allocation_properties(rows: int, batches: int, minimum: int) -> None:
     broken = sum(counts[s] for s in BATCH_LEVEL)
     cap = int(batches * cfg.max_broken_batch_fraction)
     assert broken <= max(8 * minimum, cap)
+
+
+def test_rate_times_rows_is_exact_beyond_28_digits() -> None:
+    """A11 review: the default context rounded 0.4999...9 (31 digits) x 3 up to 1.5 -> 2."""
+    rate = Decimal("0.4999999999999999999999999999999")
+    cfg = config(injection_rate=rate, min_per_subtype=1, only_subtypes=("gst_rounding",))
+    assert allocate(rows=3, batches=5, cfg=cfg)[S.GST_ROUNDING] == 1

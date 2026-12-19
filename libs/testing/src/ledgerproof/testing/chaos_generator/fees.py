@@ -89,3 +89,26 @@ def divide_round_half_even(numerator: Decimal, denominator: Decimal, places: int
         quotient += 1
     signed = -quotient if negative else quotient
     return Decimal(f"{signed}e-{places}")  # exact, independent of the context
+
+
+def _ratio(fraction: Decimal) -> tuple[int, int]:
+    if not fraction.is_finite():
+        msg = f"fraction must be finite, got {fraction}"
+        raise ValueError(msg)
+    return fraction.as_integer_ratio()
+
+
+def fraction_of(fraction: Decimal, whole: int) -> int:
+    """``fraction * whole`` rounded half-even to an integer, on the exact rational.
+
+    ``fraction * whole`` in the ambient context (28 digits by default) would round a long
+    fraction *before* the half-even step, e.g. 0.4999...9 (31 digits) x 3 -> 1.5 -> 2.
+    """
+    numerator, denominator = _ratio(fraction)
+    return int(divide_round_half_even(Decimal(numerator * whole), Decimal(denominator), 0))
+
+
+def floor_fraction_of(fraction: Decimal, whole: int) -> int:
+    """``floor(fraction * whole)`` on the exact rational: an explicit cap, never rounded up."""
+    numerator, denominator = _ratio(fraction)
+    return (numerator * whole) // denominator

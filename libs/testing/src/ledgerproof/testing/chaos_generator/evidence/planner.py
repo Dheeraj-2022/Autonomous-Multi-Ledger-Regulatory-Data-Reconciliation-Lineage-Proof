@@ -48,7 +48,7 @@ from ledgerproof.testing.chaos_generator.evidence.text import (
     terms,
     wrong_amount,
 )
-from ledgerproof.testing.chaos_generator.fees import divide_round_half_even
+from ledgerproof.testing.chaos_generator.fees import divide_round_half_even, fraction_of
 from ledgerproof.testing.chaos_generator.inject.record import BreakRecord
 from ledgerproof.testing.chaos_generator.model import GenerationError
 from ledgerproof.testing.chaos_generator.rng import derive_rng
@@ -86,8 +86,16 @@ class _Choices:
 
 
 def count(fraction: Decimal, whole: int) -> int:
-    """``fraction * whole``, rounded half-even to a whole number."""
-    return int(divide_round_half_even(fraction * whole, Decimal(1), 0))
+    """``fraction * whole``, rounded half-even to a whole number (exact rational)."""
+    return fraction_of(fraction, whole)
+
+
+def decoy_count(fraction: Decimal, real: int) -> int:
+    """Decoys so that they are ``fraction`` of all documents: ``f * real / (1 - f)``,
+    rounded half-even on the exact rational (f = n/d gives n * real / (d - n))."""
+    numerator, denominator = fraction.as_integer_ratio()
+    decoys = divide_round_half_even(Decimal(numerator * real), Decimal(denominator - numerator), 0)
+    return int(decoys)
 
 
 def plan_documents(
@@ -114,7 +122,7 @@ def _drafts(
         msg = "decoy_fraction must be below 1: decoys are a share of all documents"
         raise GenerationError(msg)
     real = 2 * len(breaks)
-    decoys = int(divide_round_half_even(cfg.decoy_fraction * real, 1 - cfg.decoy_fraction, 0))
+    decoys = decoy_count(cfg.decoy_fraction, real)
     rng = derive_rng(seed, "evidence", "decoys")
     order = rng.sample(range(len(breaks)), len(breaks))
     hosts = Counter(order[n % len(order)] for n in range(decoys)) if order else Counter[int]()
