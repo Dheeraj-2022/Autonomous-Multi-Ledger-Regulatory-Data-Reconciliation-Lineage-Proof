@@ -39,6 +39,9 @@ class ReadFile:
 def read_file(repo_root: Path, root: Path, rel: str, kind: SourceKind) -> ReadFile:
     """Read ``root/rel`` (safe-resolved) and label it with its repository path and sha256."""
     path = safe_resolve(root, rel)
+    if not path.is_file():
+        msg = f"{rel} is not a regular file"
+        raise ArtifactMalformedError(msg)
     data = path.read_bytes()
     source = SourceRef(path=repo_relpath(repo_root, path), sha256=sha256_hex(data), kind=kind)
     return ReadFile(path=path, data=data, source=source)

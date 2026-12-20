@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-_MARKERS = ("docs/STATUS.md", "evals/golden/v1/golden.jsonl", "config/generator")
+_MARKERS = ("docs/STATUS.md", "evals/golden", "config/generator")
 
 
 @dataclass(frozen=True, slots=True)

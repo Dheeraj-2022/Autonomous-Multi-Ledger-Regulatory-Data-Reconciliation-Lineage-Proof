@@ -15,8 +15,9 @@ from ledgerproof.api.models.status import (
     LocalGateLog,
     StatusReport,
 )
-from ledgerproof.api.readers import configs, gate_log
+from ledgerproof.api.readers import configs, gate_log, golden
 from ledgerproof.api.readers.files import read_file
+from ledgerproof.api.readers.golden import GoldenSet
 from ledgerproof.api.readers.status_md import parse_status
 from ledgerproof.api.settings import ApiSettings
 
@@ -67,3 +68,20 @@ class SandboxStore:
             sources.append(raw.source)
         sources.append(status_source)
         return gate_log.build(log_text, report, report_present, status), tuple(sources)
+
+    # ------------------------------------------------------------ golden set v1
+
+    def golden(self) -> tuple[GoldenSet, tuple[SourceRef, ...]]:
+        base = self.repo / golden.GOLDEN_DIR
+        jsonl = read_file(self.repo, base, "golden.jsonl", "repository")
+        schema = read_file(self.repo, base, "golden.schema.json", "repository")
+        source_run = read_file(self.repo, base, "source_run.json", "repository")
+        loaded = golden.load(jsonl, schema, source_run)
+        return loaded, (jsonl.source, schema.source, source_run.source)
+
+    def committed_sha256(self, rel: str) -> str | None:
+        """sha256 of a committed file now, or None if it is absent."""
+        try:
+            return read_file(self.repo, self.repo, rel, "repository").source.sha256
+        except ArtifactUnavailableError:
+            return None
