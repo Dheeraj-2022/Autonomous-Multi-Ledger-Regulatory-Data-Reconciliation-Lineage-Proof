@@ -41,11 +41,13 @@ export function href(
   return `#/${path}${qs === "" ? "" : `?${qs}`}`;
 }
 
-/** The same route with one query key replaced (or removed when the value is empty). */
+const PAGING_KEYS = ["page", "offset"];
+
+/** The same route with one query key replaced (or removed when the value is empty). A filter change resets paging. */
 export function withQuery(route: Route, key: string, value: string | undefined): string {
   const next = new URLSearchParams(route.query);
   if (value === undefined || value === "") next.delete(key);
   else next.set(key, value);
-  if (key !== "page") next.delete("page");
+  if (!PAGING_KEYS.includes(key)) for (const k of PAGING_KEYS) next.delete(k);
   return href(route.segments, next);
 }

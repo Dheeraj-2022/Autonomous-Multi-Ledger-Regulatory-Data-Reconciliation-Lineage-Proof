@@ -22,6 +22,12 @@ describe("routes", () => {
     expect(withQuery(route, "page", "2")).toBe("#/breaks?subtype=gst_rounding&page=2");
   });
 
+  it("resets the server-side offset when a filter changes, but not when paging", () => {
+    const route = parseRoute("#/breaks?run=seed-42-rows-100000&offset=100");
+    expect(withQuery(route, "category", "MISSING_LEG")).toBe("#/breaks?run=seed-42-rows-100000&category=MISSING_LEG");
+    expect(withQuery(route, "offset", "150")).toBe("#/breaks?run=seed-42-rows-100000&offset=150");
+  });
+
   it("survives a malformed escape", () => {
     expect(parseRoute("#/breaks/%E0%A4%A").segments).toEqual(["breaks", "%E0%A4%A"]);
   });

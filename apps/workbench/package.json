@@ -10,7 +10,7 @@
     "test": "vitest run",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p .",
-    "fixtures": "uv run --frozen python scripts/extract_fixtures.py"
+    "gen-api": "node scripts/gen-api.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

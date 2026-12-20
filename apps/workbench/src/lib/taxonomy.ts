@@ -1,7 +1,7 @@
 /**
  * The break taxonomy, mirrored from libs/core/src/ledgerproof/core/taxonomy.py (C-1, C-2,
  * ADR-0002 section 5) and the expected actions from config/policy/golden_labeling.v1.yaml.
- * taxonomy.test.ts checks this mirror against the committed golden fixture.
+ * taxonomy.test.ts checks this mirror against the enums in the generated API contract.
  */
 
 export const CATEGORIES = [

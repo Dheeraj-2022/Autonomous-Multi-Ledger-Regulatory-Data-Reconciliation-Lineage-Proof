@@ -576,7 +576,8 @@ code,
   background: var(--pending-bg);
 }
 
-.pill.failed {
+.pill.failed,
+.pill.unrecognized {
   color: var(--fail-ink);
   background: var(--fail-bg);
 }
@@ -972,7 +973,6 @@ tr.selected {
 .amount .ccy {
   color: var(--ink-3);
   font-size: 11.5px;
-  margin-left: 4px;
   letter-spacing: 0.02em;
 }
 
@@ -1122,6 +1122,10 @@ tr.selected {
 .gate-cell.pending .bar {
   background: var(--pending-ink);
   opacity: 0.5;
+}
+
+.gate-cell.unrecognized .bar {
+  background: var(--fail-ink);
 }
 
 .gate-cell .step-name {

@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import type { JSX } from "react";
 
 /** Small stroke icons (16px grid). Decorative unless a label is given. */
 type IconName =
@@ -15,7 +15,7 @@ const PATHS: Record<IconName, JSX.Element> = {
   gate: <><path d="M3 14V3.5L8 2l5 1.5V14" /><path d="M6 14V8h4v6" /></>,
   check: <path d="M3 8.5l3 3 7-7" />,
   partial: <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5v11A5.5 5.5 0 0 1 8 2.5z" fill="currentColor" /></>,
-  circle: <circle cx="8" cy="8" r="5.5" stroke-dasharray="2.2 2" />,
+  circle: <circle cx="8" cy="8" r="5.5" strokeDasharray="2.2 2" />,
   clock: <><circle cx="8" cy="8" r="5.8" /><path d="M8 4.5V8l2.5 1.6" /></>,
   copy: <><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" /><path d="M3 10.5V3.8C3 3.3 3.3 3 3.8 3h6.7" /></>,
   flask: <><path d="M6 1.8h4M6.8 1.8v4L2.8 13c-.4.7.1 1.3.8 1.3h8.8c.7 0 1.2-.6.8-1.3L9.2 5.8v-4" /><path d="M4.5 10h7" /></>,
@@ -42,9 +42,9 @@ export function Icon(props: { name: IconName; size?: number; label?: string }): 
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      stroke-linejoin="round"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden={labelled ? undefined : "true"}
       role={labelled ? "img" : undefined}
       aria-label={props.label}
