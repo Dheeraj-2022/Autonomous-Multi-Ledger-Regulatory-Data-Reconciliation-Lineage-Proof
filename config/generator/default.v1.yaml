@@ -1,0 +1,67 @@
+# Chaos generator defaults (L00 plan section 5.1 and amendments A1, A3, A5).
+#
+# Validated first by config/schemas/generator.v1.schema.json, then by GeneratorConfig.
+# Fractions and FX rates are decimal STRINGS, never YAML floats (I-1): the schema rejects
+# a bare 0.005. Dates are ISO strings. The id, version and sha256 of this file are recorded
+# in every generator run (run.json).
+config_id: generator.default
+version: 1
+
+# Business period: transactions on start_date .. start_date + days - 1 (IST business date).
+start_date: "2026-01-01"
+days: 90
+# Bank statements and FX snapshots continue this many days past the period, so late
+# settlements (lags, holidays) still land in the data.
+statement_buffer_days: 30
+timezone_offset: "+05:30"
+
+# Synthetic bank holidays for 2026: shaped like an Indian bank calendar, not an official
+# list. Chosen to exercise a Monday holiday (01-26), a Friday holiday before a weekend
+# (03-20, 04-03) and a month-end holiday (03-31).
+holidays:
+  - "2026-01-26"
+  - "2026-03-04"
+  - "2026-03-20"
+  - "2026-03-26"
+  - "2026-03-31"
+  - "2026-04-03"
+  - "2026-04-14"
+  - "2026-05-01"
+
+merchants: 40
+bank_split_bps: {A_MT940: 6000, B_CSV: 4000}
+currency_mix_bps: {INR: 7000, USD: 1500, EUR: 1000, AED: 500}
+settlement_cycle_bd: [1, 2, 3]
+# [lo, hi, weight]: batch sizes are drawn from these buckets, always within 50..2000.
+batch_size_buckets:
+  - [50, 99, 40]
+  - [100, 249, 30]
+  - [250, 499, 15]
+  - [500, 999, 10]
+  - [1000, 2000, 5]
+mdr_bps_range: [150, 250]
+gst_bps: 1800
+refund_ppm: 20000
+# Gross SALE amount per currency, in minor units [lo, hi] (INR 100.00 .. 10,000.00).
+# A refund returns part or all of one earlier sale of the same batch.
+gross_minor_range: {INR: [10000, 1000000], USD: [500, 50000], EUR: [500, 50000], AED: [2000, 200000]}
+
+# Opening INR mid rates (6 dp). AED is derived each day from USD via the AED peg.
+fx_start_mid: {USD: "83.250000", EUR: "90.100000"}
+aed_usd_peg: "3.6725"
+fx_daily_step_bps_max: 25
+fx_clean_spread_bps: [0, 15]
+
+# Break injection (A1-A3): rate = break events / gateway rows.
+injection_rate: "0.005"
+min_per_subtype: 6
+max_broken_batch_fraction: "0.25"
+
+# Evidence documents (A5).
+decoy_fraction: "0.10"
+prompt_injection_fraction: "0.05"
+scanned_fraction: "0.10"
+deep_fact_fraction: "0.25"
+
+# Restrict injection to these sub-types (tests only); null means all 12.
+only_subtypes: null

@@ -1,0 +1,31 @@
+[project]
+name = "ledgerproof-testing"
+version = "0.1.0"
+description = "Test-only tooling: chaos generator, independent oracle matcher, manifest verifier, golden-set builder. Never imported by services."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "jsonschema>=4.26.0",
+    "ledgerproof-core",
+    "pillow==13.0.0",
+    "pyarrow==26.0.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "reportlab==5.1.3",
+]
+
+[project.scripts]
+lp-chaos = "ledgerproof.testing.chaos_generator.cli:main"
+lp-golden = "ledgerproof.testing.golden.cli:main"
+lp-oracle = "ledgerproof.testing.oracle.cli:main"
+lp-verify = "ledgerproof.testing.verify.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ledgerproof.testing"
+
+[tool.uv.sources]
+ledgerproof-core = { workspace = true }

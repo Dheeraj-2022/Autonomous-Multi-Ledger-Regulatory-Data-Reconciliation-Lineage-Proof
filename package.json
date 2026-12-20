@@ -1,0 +1,8 @@
+{
+  "name": "ledgerproof",
+  "private": true,
+  "packageManager": "pnpm@10.26.2",
+  "engines": {
+    "node": ">=22"
+  }
+}

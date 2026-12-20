@@ -1,0 +1,7 @@
+# gitleaks configuration (tools/gitleaks.py, `make secrets-scan`, CI job secret-scan).
+# Start from the upstream default rules. Any allowlist added here must name specific files
+# and say why (tools/tests/test_tools_gitleaks.py refuses directory or wildcard paths).
+title = "ledgerproof"
+
+[extend]
+useDefault = true

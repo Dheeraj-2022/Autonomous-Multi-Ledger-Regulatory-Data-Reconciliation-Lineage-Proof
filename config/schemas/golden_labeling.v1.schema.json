@@ -1,0 +1,130 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "enum": [
+        "READ",
+        "PROPOSE",
+        "WRITE"
+      ],
+      "title": "ActionClass",
+      "type": "string"
+    },
+    "BreakCategory": {
+      "description": "The 7 break categories of C-1, in the order C-1 lists them.",
+      "enum": [
+        "TIMING_DIFFERENCE",
+        "FEE_OR_TAX_VARIANCE",
+        "FX_VARIANCE",
+        "DUPLICATE_POSTING",
+        "MISSING_LEG",
+        "AMOUNT_MISMATCH",
+        "UNEXPLAINED_BREAK"
+      ],
+      "title": "BreakCategory",
+      "type": "string"
+    },
+    "BreakSubtype": {
+      "description": "The 12 injected break scenarios, spelled exactly as in the L00 brief.",
+      "enum": [
+        "settlement_lag_T+2",
+        "settlement_lag_cross_month",
+        "mdr_rate_change_unannounced",
+        "gst_rounding",
+        "fx_spread_beyond_tolerance",
+        "fx_snapshot_mismatch",
+        "duplicate_gl_posting",
+        "duplicate_bank_line",
+        "missing_gl_leg",
+        "missing_bank_leg",
+        "partial_refund_netted",
+        "unexplained_amount_delta"
+      ],
+      "title": "BreakSubtype",
+      "type": "string"
+    },
+    "ProposedAction": {
+      "enum": [
+        "MONITOR_UNTIL_SETTLED",
+        "POST_ACCRUAL_JOURNAL",
+        "RAISE_DISPUTE_GATEWAY",
+        "POST_ADJUSTMENT_JOURNAL",
+        "RAISE_DISPUTE_BANK",
+        "CORRECT_FX_REVALUATION",
+        "REVERSE_DUPLICATE_JOURNAL",
+        "REQUEST_BANK_REVERSAL",
+        "POST_MISSING_JOURNAL",
+        "CHASE_GATEWAY_SETTLEMENT",
+        "ESCALATE_TO_HUMAN"
+      ],
+      "title": "ProposedAction",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Amendment A7: action classes, the WRITE rule's inputs and the action per sub-type.",
+  "properties": {
+    "action_classes": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/ProposedAction"
+        },
+        "type": "array"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/ActionClass"
+      },
+      "title": "Action Classes",
+      "type": "object"
+    },
+    "config_id": {
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "title": "Config Id",
+      "type": "string"
+    },
+    "exposure_based_actions": {
+      "items": {
+        "$ref": "#/$defs/ProposedAction"
+      },
+      "title": "Exposure Based Actions",
+      "type": "array"
+    },
+    "subtype_actions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ProposedAction"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/BreakSubtype"
+      },
+      "title": "Subtype Actions",
+      "type": "object"
+    },
+    "verdict_provenance": {
+      "const": "provisional-L00",
+      "title": "Verdict Provenance",
+      "type": "string"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "write_denied_categories": {
+      "items": {
+        "$ref": "#/$defs/BreakCategory"
+      },
+      "title": "Write Denied Categories",
+      "type": "array"
+    }
+  },
+  "required": [
+    "config_id",
+    "version",
+    "verdict_provenance",
+    "action_classes",
+    "write_denied_categories",
+    "exposure_based_actions",
+    "subtype_actions"
+  ],
+  "title": "GoldenLabelingConfig",
+  "type": "object"
+}

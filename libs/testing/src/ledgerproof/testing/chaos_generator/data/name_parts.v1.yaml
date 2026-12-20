@@ -1,0 +1,8 @@
+# Synthetic counterparty-name parts (version 1). Names are built as
+# "<prefix> <core> <kind> <suffix>". They are invented for the sandbox: any resemblance to
+# a real business is accidental. 14 x 20 x 10 x 4 = 11,200 distinct names, enough for the
+# 9,999-merchant maximum.
+prefixes: [Shree, Sri, New, Royal, Classic, Modern, Golden, Star, Sun, Metro, City, Prime, Apex, Silver]
+cores: [Ganesh, Lakshmi, Krishna, Balaji, Sai, Om, Ashoka, Ganga, Himalaya, Kaveri, Narmada, Sagar, Tulsi, Vardhman, Mahalaxmi, Annapurna, Saraswati, Indus, Vindhya, Godavari]
+kinds: [Traders, Retail, Enterprises, Stores, Mart, Foods, Electronics, Textiles, Pharma, Fashions]
+suffixes: [Pvt Ltd, LLP, "& Co", Private Limited]

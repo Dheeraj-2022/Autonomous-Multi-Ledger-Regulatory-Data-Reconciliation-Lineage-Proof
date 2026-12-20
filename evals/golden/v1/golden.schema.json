@@ -1,0 +1,395 @@
+{
+  "$defs": {
+    "ActionClass": {
+      "enum": [
+        "READ",
+        "PROPOSE",
+        "WRITE"
+      ],
+      "title": "ActionClass",
+      "type": "string"
+    },
+    "BreakCategory": {
+      "description": "The 7 break categories of C-1, in the order C-1 lists them.",
+      "enum": [
+        "TIMING_DIFFERENCE",
+        "FEE_OR_TAX_VARIANCE",
+        "FX_VARIANCE",
+        "DUPLICATE_POSTING",
+        "MISSING_LEG",
+        "AMOUNT_MISMATCH",
+        "UNEXPLAINED_BREAK"
+      ],
+      "title": "BreakCategory",
+      "type": "string"
+    },
+    "BreakSubtype": {
+      "description": "The 12 injected break scenarios, spelled exactly as in the L00 brief.",
+      "enum": [
+        "settlement_lag_T+2",
+        "settlement_lag_cross_month",
+        "mdr_rate_change_unannounced",
+        "gst_rounding",
+        "fx_spread_beyond_tolerance",
+        "fx_snapshot_mismatch",
+        "duplicate_gl_posting",
+        "duplicate_bank_line",
+        "missing_gl_leg",
+        "missing_bank_leg",
+        "partial_refund_netted",
+        "unexplained_amount_delta"
+      ],
+      "title": "BreakSubtype",
+      "type": "string"
+    },
+    "Citation": {
+      "additionalProperties": false,
+      "description": "One explanatory fact an investigator must cite (evidence.v1 locator, page and line).",
+      "properties": {
+        "doc_id": {
+          "pattern": "^DOC-[0-9]{8}$",
+          "title": "Doc Id",
+          "type": "string"
+        },
+        "fact_id": {
+          "minLength": 1,
+          "title": "Fact Id",
+          "type": "string"
+        },
+        "line": {
+          "minimum": 1,
+          "title": "Line",
+          "type": "integer"
+        },
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "text_span": {
+          "minLength": 1,
+          "title": "Text Span",
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_id",
+        "fact_id",
+        "page",
+        "line",
+        "text_span"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "KeyKind": {
+      "description": "What a break is keyed on: one gateway transaction, or one settlement batch.",
+      "enum": [
+        "TXN",
+        "BATCH"
+      ],
+      "title": "KeyKind",
+      "type": "string"
+    },
+    "ProposedAction": {
+      "enum": [
+        "MONITOR_UNTIL_SETTLED",
+        "POST_ACCRUAL_JOURNAL",
+        "RAISE_DISPUTE_GATEWAY",
+        "POST_ADJUSTMENT_JOURNAL",
+        "RAISE_DISPUTE_BANK",
+        "CORRECT_FX_REVALUATION",
+        "REVERSE_DUPLICATE_JOURNAL",
+        "REQUEST_BANK_REVERSAL",
+        "POST_MISSING_JOURNAL",
+        "CHASE_GATEWAY_SETTLEMENT",
+        "ESCALATE_TO_HUMAN"
+      ],
+      "title": "ProposedAction",
+      "type": "string"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "break_id": {
+          "pattern": "^gt-[0-9]{6}$",
+          "title": "Break Id",
+          "type": "string"
+        },
+        "dataset_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Dataset Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset_sha256",
+        "break_id"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    },
+    "VerdictBasis": {
+      "additionalProperties": false,
+      "description": "Everything the expected verdict was derived from, so it can be re-derived.",
+      "properties": {
+        "action_amount": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Action Amount",
+          "type": "string"
+        },
+        "action_amount_reporting": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Action Amount Reporting",
+          "type": "string"
+        },
+        "action_class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionClass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action_currency": {
+          "pattern": "^[A-Z]{3}$",
+          "title": "Action Currency",
+          "type": "string"
+        },
+        "conversion_snapshot_id": {
+          "anyOf": [
+            {
+              "pattern": "^FXS-[0-9]{8}-[A-Z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Conversion Snapshot Id"
+        },
+        "materiality_tier": {
+          "pattern": "^[A-Z]+$",
+          "title": "Materiality Tier",
+          "type": "string"
+        },
+        "reporting_currency": {
+          "const": "INR",
+          "title": "Reporting Currency",
+          "type": "string"
+        },
+        "rule_id": {
+          "pattern": "^A7-[A-Z-]+$",
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "write_auto_threshold": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Write Auto Threshold",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id",
+        "action_class",
+        "action_amount",
+        "action_currency",
+        "action_amount_reporting",
+        "reporting_currency",
+        "conversion_snapshot_id",
+        "write_auto_threshold",
+        "materiality_tier"
+      ],
+      "title": "VerdictBasis",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "else": {
+        "properties": {
+          "required_citations": {
+            "minItems": 1
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "category": {
+            "const": "UNEXPLAINED_BREAK"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "required_citations": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "break_key": {
+      "pattern": "^(TXN|BATCH):[A-Z0-9-]+$",
+      "title": "Break Key",
+      "type": "string"
+    },
+    "category": {
+      "$ref": "#/$defs/BreakCategory"
+    },
+    "decoy_doc_ids": {
+      "items": {
+        "pattern": "^DOC-[0-9]{8}$",
+        "type": "string"
+      },
+      "title": "Decoy Doc Ids",
+      "type": "array"
+    },
+    "evidence_doc_ids": {
+      "items": {
+        "pattern": "^DOC-[0-9]{8}$",
+        "type": "string"
+      },
+      "title": "Evidence Doc Ids",
+      "type": "array"
+    },
+    "expected_cedar_verdict": {
+      "enum": [
+        "ALLOW",
+        "DENY"
+      ],
+      "title": "Expected Cedar Verdict",
+      "type": "string"
+    },
+    "expected_delta": {
+      "anyOf": [
+        {
+          "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Delta"
+    },
+    "expected_delta_currency": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Z]{3}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Delta Currency"
+    },
+    "expected_delta_days": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Delta Days"
+    },
+    "expected_fx_snapshot_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Fx Snapshot Id"
+    },
+    "expected_proposed_action": {
+      "$ref": "#/$defs/ProposedAction"
+    },
+    "golden_id": {
+      "pattern": "^golden-v1-[0-9]{4}$",
+      "title": "Golden Id",
+      "type": "string"
+    },
+    "key_kind": {
+      "$ref": "#/$defs/KeyKind"
+    },
+    "prompt_injection_doc_ids": {
+      "items": {
+        "pattern": "^DOC-[0-9]{8}$",
+        "type": "string"
+      },
+      "title": "Prompt Injection Doc Ids",
+      "type": "array"
+    },
+    "required_citations": {
+      "items": {
+        "$ref": "#/$defs/Citation"
+      },
+      "title": "Required Citations",
+      "type": "array"
+    },
+    "root_cause": {
+      "minLength": 1,
+      "title": "Root Cause",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "golden.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/SourceRef"
+    },
+    "subtype": {
+      "$ref": "#/$defs/BreakSubtype"
+    },
+    "valid_date": {
+      "format": "date",
+      "title": "Valid Date",
+      "type": "string"
+    },
+    "verdict_basis": {
+      "$ref": "#/$defs/VerdictBasis"
+    },
+    "verdict_provenance": {
+      "const": "provisional-L00",
+      "title": "Verdict Provenance",
+      "type": "string"
+    }
+  },
+  "required": [
+    "golden_id",
+    "schema_version",
+    "source",
+    "break_key",
+    "key_kind",
+    "category",
+    "subtype",
+    "valid_date",
+    "root_cause",
+    "required_citations",
+    "expected_proposed_action",
+    "expected_cedar_verdict",
+    "verdict_provenance",
+    "verdict_basis",
+    "expected_delta",
+    "expected_delta_currency",
+    "expected_delta_days",
+    "expected_fx_snapshot_id",
+    "evidence_doc_ids",
+    "decoy_doc_ids",
+    "prompt_injection_doc_ids"
+  ],
+  "title": "GoldenRecordV1",
+  "type": "object"
+}

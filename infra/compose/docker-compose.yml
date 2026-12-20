@@ -1,0 +1,298 @@
+# Ledgerproof local stack (L00). Dev and CI only; production uses managed services
+# (infra/terraform). Rules, all enforced by tools/check_compose.py:
+#   - every image is pinned by digest (tags are documentation only);
+#   - every long-running service has a healthcheck; one-shots are labelled and never restart;
+#   - published ports bind to 127.0.0.1 only;
+#   - secrets are `${VAR:?}` references into the generated, gitignored .env (tools/dev_env.py).
+# Rationale and version choices: docs/adr/0004-local-stack-and-pinning.md.
+name: ledgerproof
+
+x-oneshot: &oneshot
+  restart: "no"
+  labels:
+    ledgerproof.oneshot: "true"
+
+x-langfuse-env: &langfuse-env
+  DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?run make up}@postgres:5432/langfuse
+  SALT: ${SALT:?run make up}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run make up}
+  NEXTAUTH_URL: http://localhost:3000
+  NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?run make up}
+  TELEMETRY_ENABLED: "false"
+  LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?run make up}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?run make up}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?run make up}
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?run make up}
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?run make up}
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  LANGFUSE_S3_BATCH_EXPORT_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${REDIS_PASSWORD:?run make up}
+  # 0 disables ioredis' idle-socket watchdog (Langfuse default 30000). With it on, idle
+  # BullMQ blocking reads were killed ~120 times a minute (ADR-0004).
+  REDIS_SOCKET_TIMEOUT_MS: "0"
+  # Docker sets HOSTNAME to the container id; both services bind to it, which would make
+  # the 127.0.0.1 healthchecks fail. Bind to all interfaces instead (port stays loopback).
+  HOSTNAME: 0.0.0.0
+
+x-langfuse-depends: &langfuse-depends
+  postgres:
+    condition: service_healthy
+  clickhouse:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  minio-init:
+    condition: service_completed_successfully
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      LEDGERPROOF_DB_PASSWORD: ${LEDGERPROOF_DB_PASSWORD:?run make up}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make up}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?run make up}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${LP_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      # TCP, not the socket: the image's init phase runs a socket-only server, so TCP
+      # readiness means the initdb scripts (roles, databases, pgvector) have finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "ledgerproof"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  temporal-schema:
+    <<: *oneshot
+    image: temporalio/admin-tools:1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SQL_PLUGIN: postgres12
+      SQL_HOST: postgres
+      SQL_PORT: "5432"
+      SQL_USER: temporal
+      SQL_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make up}
+    volumes:
+      - ./temporal/setup-schema.sh:/opt/ledgerproof/setup-schema.sh:ro
+    entrypoint: ["sh", "/opt/ledgerproof/setup-schema.sh"]
+
+  temporal:
+    image: temporalio/server:1.32.3@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3
+    restart: unless-stopped
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?run make up}
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+      BIND_ON_IP: 0.0.0.0
+      NUM_HISTORY_SHARDS: "4"
+      LOG_LEVEL: warn
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/dynamicconfig/ledgerproof.yaml
+      # Local stack only: no authorizer, stated explicitly (future servers require it).
+      TEMPORAL_ALLOW_NO_AUTH: "true"
+    volumes:
+      - ./temporal/dynamicconfig.yaml:/etc/temporal/dynamicconfig/ledgerproof.yaml:ro
+    ports:
+      - "127.0.0.1:${LP_TEMPORAL_PORT:-7233}:7233"
+    healthcheck:
+      # DescribeNamespace(temporal-system) through the frontend HTTP API: needs the
+      # frontend handler and persistence. (cluster-info answered ~3 s after start, before
+      # gRPC calls succeeded; see create-namespace.sh.)
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7243/api/v1/namespaces/temporal-system"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+
+  temporal-namespace:
+    <<: *oneshot
+    image: temporalio/admin-tools:1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    volumes:
+      - ./temporal/create-namespace.sh:/opt/ledgerproof/create-namespace.sh:ro
+    entrypoint: ["sh", "/opt/ledgerproof/create-namespace.sh"]
+
+  temporal-ui:
+    image: temporalio/ui:2.60.1@sha256:f062bec6eee6cda24a485ebeb36ae89f0927370f92b4c9df84b3c15be9fc338e
+    restart: unless-stopped
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_UI_PORT: "8080"
+    ports:
+      - "127.0.0.1:${LP_TEMPORAL_UI_PORT:-8233}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    # The last community MinIO, rebuilt with patched dependencies by Chainguard: the
+    # official images were withdrawn (ADR-0004). Local and CI only.
+    image: cgr.dev/chainguard/minio:latest@sha256:8f5871e8b468f4495c6c25abd7823e8b41dd8e74eb3c6befc0447a22bcb24ad5
+    restart: unless-stopped
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run make up}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run make up}
+      MC_HOST_local: http://${MINIO_ROOT_USER:?run make up}:${MINIO_ROOT_PASSWORD:?run make up}@127.0.0.1:9000
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:${LP_MINIO_PORT:-9000}:9000"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio-init:
+    <<: *oneshot
+    image: cgr.dev/chainguard/minio:latest@sha256:8f5871e8b468f4495c6c25abd7823e8b41dd8e74eb3c6befc0447a22bcb24ad5
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER:?run make up}:${MINIO_ROOT_PASSWORD:?run make up}@minio:9000
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mc mb --ignore-existing local/langfuse &&
+        mc mb --ignore-existing --with-lock local/ledgerproof-raw
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.63.7@sha256:5239fbba6f3d517704efd17c8265c68703cb07cbbda761f5abc8c3c6b4424987
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?run make up}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+      - ./clickhouse/config.d/ledgerproof.xml:/etc/clickhouse-server/config.d/ledgerproof.xml:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" -q 'SELECT 1'
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?run make up}
+      - --maxmemory-policy
+      - noeviction
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run make up}
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1@sha256:02c87eda9a9c6be5b3bf9a78041db86f06bad568d9dd434be3b3c1159f8d0579
+    restart: unless-stopped
+    depends_on:
+      <<: *langfuse-depends
+      # The web container runs the Postgres/ClickHouse migrations; starting the worker
+      # after it avoids seeding against a half-migrated schema.
+      langfuse-web:
+        condition: service_healthy
+    environment:
+      <<: *langfuse-env
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3030/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6
+    restart: unless-stopped
+    depends_on: *langfuse-depends
+    environment:
+      <<: *langfuse-env
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:?run make up}
+      LANGFUSE_INIT_ORG_NAME: Ledgerproof
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:?run make up}
+      LANGFUSE_INIT_PROJECT_NAME: ledgerproof-local
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:?run make up}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:?run make up}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:?run make up}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:?run make up}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:?run make up}
+    ports:
+      - "127.0.0.1:${LP_LANGFUSE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/public/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 50
+
+  otel-collector:
+    build:
+      context: ./otel
+    image: ledgerproof/otel-collector:l00
+    restart: unless-stopped
+    volumes:
+      - ./otel/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:${LP_OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${LP_OTLP_HTTP_PORT:-4318}:4318"
+    healthcheck:
+      test: ["CMD", "/probe/busybox", "wget", "-qO-", "http://127.0.0.1:13133/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
+  minio-data:
+  clickhouse-data:
+  clickhouse-logs:

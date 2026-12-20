@@ -1,0 +1,20 @@
+rules:
+  - id: lp-no-implicit-round
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Implicit rounding (CLAUDE.md section 2: "No implicit rounding anywhere"). builtin
+      round() and quantize() without rounding= depend on the ambient decimal context. Use
+      Money.rounded(policy) or quantize(..., rounding=<explicit mode>).
+    paths:
+      include:
+        # Matched relative to each scan target (no git root inside the container), so
+        # anchored forms like /libs/*/src never match. Only libs/* and services/* have
+        # Python src/ trees; an unexpected src/ would only widen the ban (safe direction).
+        - "**/src/**/*.py"
+        - "lp-no-implicit-round.py"
+    pattern-either:
+      - pattern: round(...)
+      - patterns:
+          - pattern: $D.quantize(...)
+          - pattern-not: $D.quantize(..., rounding=$M, ...)

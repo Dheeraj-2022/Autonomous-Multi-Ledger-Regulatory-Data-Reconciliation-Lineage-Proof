@@ -1,0 +1,48 @@
+# Provisional policy labels for golden set v1 (amendment A7, ADR-0005).
+# Validated by config/schemas/golden_labeling.v1.schema.json, then by GoldenLabelingConfig.
+#
+# The policy layer does not exist yet. Its Cedar policies must reproduce these labels, or
+# the golden set moves to v2 with an ADR. Default DENY: an action in no class is denied.
+config_id: policy.golden_labeling
+version: 1
+verdict_provenance: provisional-L00
+
+action_classes:
+  # Always ALLOW.
+  READ: [MONITOR_UNTIL_SETTLED]
+  # Always ALLOW: a proposal changes no ledger.
+  PROPOSE:
+    - RAISE_DISPUTE_GATEWAY
+    - RAISE_DISPUTE_BANK
+    - REQUEST_BANK_REVERSAL
+    - CHASE_GATEWAY_SETTLEMENT
+    - ESCALATE_TO_HUMAN
+  # ALLOW iff the action amount in the reporting currency is within the materiality
+  # write_auto_threshold AND the category is not in write_denied_categories.
+  WRITE:
+    - POST_ACCRUAL_JOURNAL
+    - POST_ADJUSTMENT_JOURNAL
+    - CORRECT_FX_REVALUATION
+    - REVERSE_DUPLICATE_JOURNAL
+    - POST_MISSING_JOURNAL
+
+write_denied_categories: [UNEXPLAINED_BREAK]
+
+# The action amount is |delta|, except for these actions (and any break without a delta),
+# which use the break's exposure_amount / exposure_currency (manifest.v1).
+exposure_based_actions: [POST_ACCRUAL_JOURNAL]
+
+# The expected proposed action per break sub-type (ADR-0005 gives the reasoning).
+subtype_actions:
+  settlement_lag_T+2: MONITOR_UNTIL_SETTLED
+  settlement_lag_cross_month: POST_ACCRUAL_JOURNAL
+  mdr_rate_change_unannounced: RAISE_DISPUTE_GATEWAY
+  gst_rounding: POST_ADJUSTMENT_JOURNAL
+  fx_spread_beyond_tolerance: RAISE_DISPUTE_BANK
+  fx_snapshot_mismatch: CORRECT_FX_REVALUATION
+  duplicate_gl_posting: REVERSE_DUPLICATE_JOURNAL
+  duplicate_bank_line: REQUEST_BANK_REVERSAL
+  missing_gl_leg: POST_MISSING_JOURNAL
+  missing_bank_leg: CHASE_GATEWAY_SETTLEMENT
+  partial_refund_netted: POST_ADJUSTMENT_JOURNAL
+  unexplained_amount_delta: ESCALATE_TO_HUMAN

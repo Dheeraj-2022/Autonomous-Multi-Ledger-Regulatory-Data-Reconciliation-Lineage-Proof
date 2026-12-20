@@ -1,0 +1,84 @@
+# Ledgerproof developer entry points.
+#
+# Portability rule: every recipe line is ONE command (`uv run ...`, `uv ...` or
+# `pnpm ...`) so it runs unchanged under cmd.exe (GnuWin32 make 3.81 on Windows)
+# and sh (GNU make 4.x on CI). All logic lives in tools/*.py. Never use
+# $(CURDIR) or $(MAKE) in recipes: the repo path and make's own path may
+# contain spaces and '&'.
+
+UV := uv run --frozen
+
+.DEFAULT_GOAL := help
+.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00
+
+help: ## list targets
+	$(UV) python -m tools.make_help Makefile
+
+bootstrap: ## install Python + JS deps from lockfiles, create local .env
+	uv sync --all-packages --frozen
+	pnpm install --frozen-lockfile
+	$(UV) python -m tools.dev_env init
+
+fmt: ## auto-format Python and TypeScript
+	$(UV) ruff format .
+	$(UV) ruff check --fix .
+	$(UV) python -m tools.ts fmt
+
+lint-host: ## lint without containers: ruff, format, import contracts, compose policy, eslint
+	$(UV) ruff check .
+	$(UV) ruff format --check .
+	$(UV) lint-imports --no-cache
+	$(UV) python -m tools.check_compose
+	$(UV) python -m tools.ts lint
+
+lint: lint-host ## lint-host + containerised semgrep (float-ban, implicit-round, no-skip) and actionlint
+	$(UV) python -m tools.semgrep --test
+	$(UV) python -m tools.semgrep
+	$(UV) python -m tools.actionlint
+
+typecheck: ## mypy --strict and tsc --noEmit
+	$(UV) mypy
+	$(UV) python -m tools.ts typecheck
+
+test: ## unit + property tests, then coverage gate (>= 90%, money/hash/oracle paths 100%), then workbench vitest
+	$(UV) pytest -m "not integration and not slow" --cov --cov-report=json:coverage.json --cov-report=term
+	$(UV) python -m tools.coverage_gate --report coverage.json
+	$(UV) python -m tools.ts test
+
+test-integration: ## integration tests against the running stack (needs `make up`)
+	$(UV) pytest -m integration
+
+test-slow: ## long-running scale tests (not part of check)
+	$(UV) pytest -m slow
+
+check: lint typecheck test test-integration ## everything required for "done" (needs `make up`)
+
+pull: ## pull/build all pinned images (prerequisite for `make up`)
+	$(UV) python -m tools.stack pull
+
+up: ## boot the local stack and wait until healthy (< 180 s)
+	$(UV) python -m tools.stack up --timeout 180
+
+down: ## stop the local stack (keeps volumes)
+	$(UV) python -m tools.stack down
+
+nuke: ## stop the local stack and delete its volumes
+	$(UV) python -m tools.stack down --volumes
+
+generate: ## chaos dataset: seed 42, 100K rows
+	$(UV) lp-chaos generate --seed 42 --rows 100000 --force
+
+api: ## L00 read-only API on 127.0.0.1:8700 (lp-api serve; --host/--port to change)
+	$(UV) lp-api serve
+
+workbench: ## L00 workbench dev server on 127.0.0.1:5173, proxying /api to the API (run `make api` too)
+	$(UV) python -m tools.ts dev
+
+audit: ## dependency vulnerability audit (pip-audit over the hashed lock export + pnpm audit)
+	$(UV) python -m tools.audit
+
+secrets-scan: ## gitleaks over the full git history (pinned, offline container, redacted)
+	$(UV) python -m tools.gitleaks
+
+gate-L00: ## L00 exit gate; writes out/gates/L00-report.json
+	$(UV) python -m tools.gates.l00

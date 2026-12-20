@@ -1,0 +1,153 @@
+[project]
+name = "ledgerproof-workspace"
+version = "0.0.0"
+description = "Ledgerproof monorepo workspace root (virtual; not distributed)."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ledgerproof-core",
+    "ledgerproof-testing",
+    "ledgerproof-mcp-tools",
+    "ledgerproof-ingestion",
+    "ledgerproof-matcher",
+    "ledgerproof-investigator",
+    "ledgerproof-policy",
+    "ledgerproof-lineage",
+    "ledgerproof-api",
+    "ledgerproof-workflows",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.14",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "pytest-cov>=7.0",
+    "hypothesis>=6.140",
+    "import-linter>=2.5",
+    "pip-audit>=2.9",
+    "pypdf>=6.0",
+    "types-PyYAML>=6.0",
+    "types-jsonschema>=4.25",
+    "pyyaml>=6.0.4",
+    "duckdb==2.0.1",
+    "httpx2>=2.18.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["libs/*", "services/*"]
+
+[tool.uv.sources]
+ledgerproof-core = { workspace = true }
+ledgerproof-testing = { workspace = true }
+ledgerproof-mcp-tools = { workspace = true }
+ledgerproof-ingestion = { workspace = true }
+ledgerproof-matcher = { workspace = true }
+ledgerproof-investigator = { workspace = true }
+ledgerproof-policy = { workspace = true }
+ledgerproof-lineage = { workspace = true }
+ledgerproof-api = { workspace = true }
+ledgerproof-workflows = { workspace = true }
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["libs/core/src", "libs/testing/src", "libs/mcp_tools/src", "services/*/src", "."]
+# Semgrep rule fixtures intentionally contain violations.
+extend-exclude = ["tools/semgrep/rules"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PT", "N", "C4",
+    "DTZ", "T20", "PL", "TID", "PTH", "ERA",
+]
+ignore = [
+    "PLR0913", # explicit keyword-heavy constructors are fine for value objects
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "PLR2004", "S603", "S607"]
+"tools/**" = ["T201", "S603", "S607"]
+# The one sanctioned wall-clock read (I-3, Clock interface).
+"libs/core/src/ledgerproof/core/clock.py" = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now".msg = "Wall-clock read: inject ledgerproof.core.clock.Clock instead."
+"datetime.datetime.utcnow".msg = "Wall-clock read: inject ledgerproof.core.clock.Clock instead."
+"datetime.datetime.today".msg = "Wall-clock read: inject ledgerproof.core.clock.Clock instead."
+"datetime.date.today".msg = "Wall-clock read: inject ledgerproof.core.clock.Clock instead."
+"time.time".msg = "Wall-clock read: inject ledgerproof.core.clock.Clock instead."
+"time.time_ns".msg = "Wall-clock read: inject ledgerproof.core.clock.Clock instead."
+
+[tool.ruff.lint.isort]
+known-first-party = ["ledgerproof", "tools"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true
+namespace_packages = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+mypy_path = [
+    "libs/core/src",
+    "libs/testing/src",
+    "libs/mcp_tools/src",
+    "services/ingestion/src",
+    "services/matcher/src",
+    "services/investigator/src",
+    "services/policy/src",
+    "services/lineage/src",
+    "services/api/src",
+    "services/workflows/src",
+]
+files = ["libs", "services", "tools", "infra/compose/tests"]
+exclude = ["^tools/semgrep/rules/"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]  # no stubs exist; only inject/manifest.py and verify read parquet
+module = ["pyarrow", "pyarrow.*", "reportlab", "reportlab.*"]
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.4"
+addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib", "-ra"]
+testpaths = ["libs", "services", "tools", "infra/compose/tests"]
+pythonpath = ["."]
+xfail_strict = true
+filterwarnings = ["error"]
+markers = [
+    "integration: needs the local stack (`make pull && make up`)",
+    "slow: long-running scale tests, not part of `make check`",
+    "docker: needs a running Docker daemon (not the stack)",
+]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+branch = true
+source = [
+    "libs/core/src",
+    "libs/testing/src",
+    "libs/mcp_tools/src",
+    "services",
+    "tools",
+]
+omit = ["*/tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "@overload", "if __name__ == .__main__.:"]

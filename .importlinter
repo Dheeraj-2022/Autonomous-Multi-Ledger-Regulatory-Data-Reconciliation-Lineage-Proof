@@ -1,0 +1,168 @@
+; Import contracts (CLAUDE.md I-2 and layering). Run: uv run lint-imports
+; Each contract is proven to bite by tools/tests/test_tools_import_contracts.py.
+; Contracts for modules that do not exist yet are added in the task that creates them
+; (e.g. oracle-independent lands with the oracle).
+
+[importlinter]
+root_packages =
+    ledgerproof.core
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+include_external_packages = True
+
+[importlinter:contract:agents-no-db-drivers]
+name = I-2: agent code never imports a DB / object-store driver (directly or indirectly)
+type = forbidden
+source_modules =
+    ledgerproof.investigator
+forbidden_modules =
+    psycopg
+    psycopg2
+    psycopg_pool
+    asyncpg
+    sqlalchemy
+    duckdb
+    sqlite3
+    pymysql
+    pyodbc
+    redis
+    clickhouse_connect
+    boto3
+    botocore
+    minio
+
+[importlinter:contract:api-read-only]
+name = ADR-0006: the L00 inspection API reads files only: no DB/object-store driver, workflow client or process execution
+type = forbidden
+source_modules =
+    ledgerproof.api
+forbidden_modules =
+    psycopg
+    psycopg2
+    psycopg_pool
+    asyncpg
+    sqlalchemy
+    duckdb
+    sqlite3
+    pymysql
+    pyodbc
+    redis
+    clickhouse_connect
+    boto3
+    botocore
+    minio
+    temporalio
+    subprocess
+    shutil
+
+[importlinter:contract:core-is-leaf]
+name = libs/core is the kernel: it imports no other ledgerproof package
+type = forbidden
+source_modules =
+    ledgerproof.core
+forbidden_modules =
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+
+[importlinter:contract:libs-not-services]
+name = libs never import services
+type = forbidden
+source_modules =
+    ledgerproof.core
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+forbidden_modules =
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+
+[importlinter:contract:prod-no-testing]
+name = production code never imports test-only tooling (ledgerproof.testing)
+type = forbidden
+source_modules =
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+forbidden_modules =
+    ledgerproof.testing
+
+[importlinter:contract:oracle-independent]
+name = A9: the oracle shares no code with the generator, the casebook or the verifier, and reads no parquet manifest
+type = forbidden
+source_modules =
+    ledgerproof.testing.oracle
+forbidden_modules =
+    ledgerproof.testing.chaos_generator
+    ledgerproof.testing.casebook
+    ledgerproof.testing.verify
+    ledgerproof.testing.golden
+    pyarrow
+    duckdb
+
+[importlinter:contract:casebook-independent]
+name = The casebook's expected breaks are hand-written: it imports no implementation of the rules
+type = forbidden
+source_modules =
+    ledgerproof.testing.casebook
+forbidden_modules =
+    ledgerproof.testing.oracle
+    ledgerproof.testing.chaos_generator
+    ledgerproof.testing.verify
+    ledgerproof.testing.golden
+    pyarrow
+    duckdb
+
+[importlinter:contract:golden-from-ground-truth]
+name = Golden labels come from the generator's ground truth and the A7 rule, never from a reconciler
+type = forbidden
+source_modules =
+    ledgerproof.testing.golden
+forbidden_modules =
+    ledgerproof.testing.oracle
+    ledgerproof.testing.casebook
+    ledgerproof.testing.verify
+    duckdb
+
+[importlinter:contract:generator-independent]
+name = A9, other direction: the generator labels breaks by construction, never by asking a reconciler or the verifier
+type = forbidden
+source_modules =
+    ledgerproof.testing.chaos_generator
+forbidden_modules =
+    ledgerproof.testing.oracle
+    ledgerproof.testing.casebook
+    ledgerproof.testing.verify
+    duckdb
+
+[importlinter:contract:verify-own-reader]
+name = lp-verify reads the manifest with its own parquet reader, sharing no code with the generator that wrote it
+type = forbidden
+source_modules =
+    ledgerproof.testing.verify
+forbidden_modules =
+    ledgerproof.testing.chaos_generator
+    ledgerproof.testing.golden
+    ledgerproof.testing.casebook

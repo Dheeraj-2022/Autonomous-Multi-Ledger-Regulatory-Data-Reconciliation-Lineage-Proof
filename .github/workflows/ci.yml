@@ -1,0 +1,188 @@
+# Ledgerproof CI (L00 plan, Task 7).
+#
+# - Every action is pinned to a full commit SHA; the trailing comment names the release.
+#   tools/tests/test_tools_ci.py enforces this and the other properties below.
+# - The token is read-only, no job widens it, and no job uses repository secrets.
+# - Checkouts never persist credentials. Runner images are pinned, not *-latest.
+# - Tool versions: uv 0.11.32 (checksum-verified), Node 22.17.0; pnpm comes from the
+#   packageManager field of package.json.
+name: ci
+
+on:
+  push:
+    branches: [main, "layer/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  static:
+    name: static (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows runners cannot run Linux containers (semgrep, actionlint), so the
+          # Windows leg runs the container-free half of lint; ADR-0001 addendum 3.
+          - os: ubuntu-24.04
+            lint: lint
+          - os: windows-2025
+            lint: lint-host
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        # The reference host's repo path has a space and an ampersand; so does this one.
+        working-directory: "a b&c"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: "a b&c"
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+          working-directory: "a b&c"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: "a b&c/package.json"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.17.0"
+      - name: Install GNU Make (Windows)
+        if: runner.os == 'Windows'
+        run: choco install make --version=4.4.1 --no-progress --yes
+      - run: make bootstrap
+      - run: make ${{ matrix.lint }} typecheck
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HYPOTHESIS_PROFILE: ci # conftest.py: 1,000 examples per property (dev: 200)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.17.0"
+      - run: make bootstrap
+      - run: make test
+
+  float-ban:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - name: Semgrep rule fixtures
+        run: uv run --frozen python -m tools.semgrep --test
+      - name: Semgrep scan (float-ban, implicit-round, no-skip)
+        run: uv run --frozen python -m tools.semgrep
+
+  import-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - run: uv sync --all-packages --frozen
+      - name: Import contracts (I-2)
+        run: uv run --frozen lint-imports --no-cache
+      - name: Canary tests prove each contract fires
+        run: uv run --frozen pytest tools/tests/test_tools_import_contracts.py -p no:cacheprovider
+
+  secret-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - run: make secrets-scan
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.17.0"
+      - run: uv sync --all-packages --frozen
+      - run: make audit
+
+  terraform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - name: fmt -check, init -backend=false, validate (pinned terraform container)
+        run: uv run --frozen python -m tools.terraform validate
+
+  gate-L00:
+    needs: [static, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.17.0"
+      - run: make bootstrap
+      - run: make pull
+      - run: make gate-L00
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: L00-gate-report
+          path: out/gates/L00-report.json
+          if-no-files-found: error

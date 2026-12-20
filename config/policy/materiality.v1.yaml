@@ -1,0 +1,24 @@
+# Materiality (amendment A7, C-8). Validated by config/schemas/materiality.v1.schema.json,
+# then by MaterialityConfig, which also re-derives the threshold from its derivation.
+#
+# Every amount is compared in the reporting currency. A foreign amount is converted at the
+# FX snapshot valid on the break's valid_date (C-8); the snapshot id is recorded with it.
+config_id: policy.materiality
+version: 1
+reporting_currency: INR
+
+# A ledger-writing action is auto-approvable up to and including this amount.
+write_auto_threshold: "4162500.00"
+# USD 50,000 x 83.25, the sandbox USD/INR opening mid (config/generator/default.v1.yaml).
+# Rounded half-even to the reporting currency's minor units.
+threshold_derivation:
+  amount: "50000.00"
+  currency: USD
+  mid_rate: "83.250000"
+
+# Labels only (golden verdict_basis.materiality_tier): each tier holds amounts up to and
+# including `up_to`; the last tier has no upper bound.
+tiers:
+  - {tier: LOW, up_to: "100000.00"}
+  - {tier: MEDIUM, up_to: "4162500.00"}
+  - {tier: HIGH, up_to: null}
