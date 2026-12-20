@@ -29,6 +29,8 @@ STRICT_FILES: tuple[str, ...] = (
     "libs/testing/src/ledgerproof/testing/chaos_generator/fees.py",
     "libs/testing/src/ledgerproof/testing/oracle/checks.py",
     "libs/testing/src/ledgerproof/testing/golden/labeling.py",
+    "services/api/src/ledgerproof/api/readers/money.py",
+    "services/api/src/ledgerproof/api/readers/integrity.py",
 )
 
 

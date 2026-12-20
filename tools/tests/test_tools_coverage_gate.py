@@ -104,6 +104,9 @@ def test_default_strict_set_names_money_hash_and_oracle_paths() -> None:
     } <= names
     # Policy paths (CLAUDE.md section 6): the golden verdict rule and its FX conversion.
     assert "libs/testing/src/ledgerproof/testing/golden/labeling.py" in coverage_gate.STRICT_FILES
+    # ADR-0006: the API's exact-money formatter and run.v1 integrity hashing.
+    assert "services/api/src/ledgerproof/api/readers/money.py" in coverage_gate.STRICT_FILES
+    assert "services/api/src/ledgerproof/api/readers/integrity.py" in coverage_gate.STRICT_FILES
 
 
 def test_main_reads_report_file(

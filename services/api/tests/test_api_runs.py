@@ -170,3 +170,59 @@ def test_api_run_integrity_reports_tampering(dataset_repo: Path, client_for: Cli
     by_name = {h["name"]: h for h in data["tree_hashes"]}
     assert by_name["dataset_sha256"]["matches"] is False
     assert by_name["evidence_sha256"]["matches"] is True
+
+
+def _link_dir(link: Path, target: Path) -> None:
+    import sys  # noqa: PLC0415
+
+    if sys.platform == "win32":
+        import _winapi  # noqa: PLC0415 (Windows-only stdlib module)
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_api_run_integrity_reports_links_without_following(
+    dataset_repo: Path, client_for: Client, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "loot.csv").write_text("x\n", "utf-8")
+    _link_dir(dataset_repo / "out/chaos" / RUN / "ledgers" / "linked", outside)
+    data = client_for(dataset_repo).get(f"/api/v1/runs/{RUN}/integrity").json()["data"]
+    assert data["links"] == ["ledgers/linked"]
+    assert data["links_total"] == 1
+    assert data["extra_total"] == 0  # the link's target was never read
+    assert data["intact"] is False
+
+
+def test_api_run_json_that_is_not_json_is_malformed(dataset_repo: Path, client_for: Client) -> None:
+    (dataset_repo / "out/chaos" / RUN / "run.json").write_text("{not json", "utf-8")
+    [run] = client_for(dataset_repo).get("/api/v1/runs").json()["data"]["runs"]
+    assert run["state"] == "malformed"
+    assert "not valid JSON" in run["problem"]
+
+
+def test_api_garbage_manifest_is_malformed_not_empty(
+    dataset_repo: Path, client_for: Client
+) -> None:
+    """A manifest that matches run.json but is not parquet is an error, never zero breaks."""
+    import hashlib  # noqa: PLC0415
+
+    run = dataset_repo / "out/chaos" / RUN
+    garbage = b"PAR1 not really parquet"
+    (run / "manifest/breaks.parquet").write_bytes(garbage)
+    record = json.loads((run / "run.json").read_text("utf-8"))
+    record["files"]["manifest/breaks.parquet"] = hashlib.sha256(garbage).hexdigest()
+    (run / "run.json").write_text(json.dumps(record), "utf-8")
+    res = client_for(dataset_repo).get(f"/api/v1/runs/{RUN}/breaks")
+    assert res.status_code == 500
+    assert res.json()["error"]["code"] == "artifact_malformed"
+
+
+def test_api_non_utf8_status_is_malformed(sandbox_repo: Path, client_for: Client) -> None:
+    (sandbox_repo / "docs/STATUS.md").write_bytes(b"\xff\xfe# Status")
+    res = client_for(sandbox_repo).get("/api/v1/status")
+    assert res.status_code == 500
+    assert "UTF-8" in res.json()["error"]["message"]
