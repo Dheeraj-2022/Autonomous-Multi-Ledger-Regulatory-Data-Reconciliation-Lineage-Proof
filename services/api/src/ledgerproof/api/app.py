@@ -80,8 +80,9 @@ def create_app(settings: ApiSettings) -> FastAPI:
         description=_DESCRIPTION,
         dependencies=[Depends(refuse_bitemporal)],
         responses=_ERROR_RESPONSES,
-        docs_url=f"{API_PREFIX}/docs",
+        docs_url=None,  # Swagger UI loads JS from a public CDN; the JSON document suffices
         redoc_url=None,
+        swagger_ui_oauth2_redirect_url=None,
         openapi_url=f"{API_PREFIX}/openapi.json",
     )
     app.state.store = SandboxStore(settings)

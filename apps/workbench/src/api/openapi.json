@@ -1,0 +1,4727 @@
+{
+  "components": {
+    "schemas": {
+      "BreakCategory": {
+        "description": "The 7 break categories of C-1, in the order C-1 lists them.",
+        "enum": [
+          "TIMING_DIFFERENCE",
+          "FEE_OR_TAX_VARIANCE",
+          "FX_VARIANCE",
+          "DUPLICATE_POSTING",
+          "MISSING_LEG",
+          "AMOUNT_MISMATCH",
+          "UNEXPLAINED_BREAK"
+        ],
+        "title": "BreakCategory",
+        "type": "string"
+      },
+      "BreakDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "bank_line_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Bank Line Refs",
+            "type": "array"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "break_id": {
+            "title": "Break Id",
+            "type": "string"
+          },
+          "break_key": {
+            "title": "Break Key",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/BreakCategory"
+          },
+          "contributing_findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "title": "Contributing Findings",
+            "type": "array"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delta_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Days"
+          },
+          "evidence_doc_count": {
+            "title": "Evidence Doc Count",
+            "type": "integer"
+          },
+          "evidence_doc_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Doc Ids",
+            "type": "array"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "fx_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Snapshot Id"
+          },
+          "gateway_txn_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gateway Txn Ids",
+            "type": "array"
+          },
+          "gl_line_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gl Line Refs",
+            "type": "array"
+          },
+          "golden_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Golden Id"
+          },
+          "injection_params": {
+            "title": "Injection Params",
+            "type": "string"
+          },
+          "key_kind": {
+            "$ref": "#/components/schemas/KeyKind"
+          },
+          "ref_counts": {
+            "$ref": "#/components/schemas/RefCounts"
+          },
+          "root_cause_text": {
+            "title": "Root Cause Text",
+            "type": "string"
+          },
+          "subtype": {
+            "$ref": "#/components/schemas/BreakSubtype"
+          },
+          "touched_refs_total": {
+            "title": "Touched Refs Total",
+            "type": "integer"
+          },
+          "valid_date": {
+            "format": "date",
+            "title": "Valid Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "break_id",
+          "break_key",
+          "key_kind",
+          "category",
+          "subtype",
+          "batch_id",
+          "valid_date",
+          "delta",
+          "delta_days",
+          "exposure",
+          "ref_counts",
+          "evidence_doc_count",
+          "golden_id",
+          "gateway_txn_ids",
+          "bank_line_refs",
+          "gl_line_refs",
+          "fx_snapshot_id",
+          "contributing_findings",
+          "touched_refs_total",
+          "root_cause_text",
+          "injection_params",
+          "evidence_doc_ids"
+        ],
+        "title": "BreakDetail",
+        "type": "object"
+      },
+      "BreakDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BreakDetail"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "BreakDetailResponse",
+        "type": "object"
+      },
+      "BreakFacets": {
+        "additionalProperties": false,
+        "properties": {
+          "by_category": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/BreakCategory"
+            },
+            "title": "By Category",
+            "type": "object"
+          },
+          "by_key_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/KeyKind"
+            },
+            "title": "By Key Kind",
+            "type": "object"
+          },
+          "by_subtype": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/BreakSubtype"
+            },
+            "title": "By Subtype",
+            "type": "object"
+          }
+        },
+        "required": [
+          "by_category",
+          "by_subtype",
+          "by_key_kind"
+        ],
+        "title": "BreakFacets",
+        "type": "object"
+      },
+      "BreakPage": {
+        "additionalProperties": false,
+        "properties": {
+          "facets": {
+            "$ref": "#/components/schemas/BreakFacets"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BreakSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "total_in_run": {
+            "title": "Total In Run",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "page",
+          "total_in_run",
+          "facets",
+          "items"
+        ],
+        "title": "BreakPage",
+        "type": "object"
+      },
+      "BreakPageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BreakPage"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "BreakPageResponse",
+        "type": "object"
+      },
+      "BreakSubtype": {
+        "description": "The 12 injected break scenarios, spelled exactly as in the L00 brief.",
+        "enum": [
+          "settlement_lag_T+2",
+          "settlement_lag_cross_month",
+          "mdr_rate_change_unannounced",
+          "gst_rounding",
+          "fx_spread_beyond_tolerance",
+          "fx_snapshot_mismatch",
+          "duplicate_gl_posting",
+          "duplicate_bank_line",
+          "missing_gl_leg",
+          "missing_bank_leg",
+          "partial_refund_netted",
+          "unexplained_amount_delta"
+        ],
+        "title": "BreakSubtype",
+        "type": "string"
+      },
+      "BreakSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "break_id": {
+            "title": "Break Id",
+            "type": "string"
+          },
+          "break_key": {
+            "title": "Break Key",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/BreakCategory"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delta_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Days"
+          },
+          "evidence_doc_count": {
+            "title": "Evidence Doc Count",
+            "type": "integer"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "golden_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Golden Id"
+          },
+          "key_kind": {
+            "$ref": "#/components/schemas/KeyKind"
+          },
+          "ref_counts": {
+            "$ref": "#/components/schemas/RefCounts"
+          },
+          "subtype": {
+            "$ref": "#/components/schemas/BreakSubtype"
+          },
+          "valid_date": {
+            "format": "date",
+            "title": "Valid Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "break_id",
+          "break_key",
+          "key_kind",
+          "category",
+          "subtype",
+          "batch_id",
+          "valid_date",
+          "delta",
+          "delta_days",
+          "exposure",
+          "ref_counts",
+          "evidence_doc_count",
+          "golden_id"
+        ],
+        "title": "BreakSummary",
+        "type": "object"
+      },
+      "BuilderInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "labeling": {
+            "$ref": "#/components/schemas/ConfigRef"
+          },
+          "materiality": {
+            "$ref": "#/components/schemas/ConfigRef"
+          },
+          "min_per_subtype": {
+            "title": "Min Per Subtype",
+            "type": "integer"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "seed",
+          "min_per_subtype",
+          "labeling",
+          "materiality"
+        ],
+        "title": "BuilderInfo",
+        "type": "object"
+      },
+      "Capabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "disclosure": {
+            "title": "Disclosure",
+            "type": "string"
+          },
+          "read_only": {
+            "const": true,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "read_only",
+          "disclosure",
+          "available",
+          "unavailable"
+        ],
+        "title": "Capabilities",
+        "type": "object"
+      },
+      "CapabilitiesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "CapabilitiesResponse",
+        "type": "object"
+      },
+      "Capability": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owning_layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owning Layer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "available",
+          "description"
+        ],
+        "title": "Capability",
+        "type": "object"
+      },
+      "Citation": {
+        "additionalProperties": false,
+        "properties": {
+          "doc_id": {
+            "pattern": "^DOC-[0-9]{8}$",
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "fact_id": {
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "line": {
+            "minimum": 1.0,
+            "title": "Line",
+            "type": "integer"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "text_span": {
+            "title": "Text Span",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "fact_id",
+          "page",
+          "line",
+          "text_span"
+        ],
+        "title": "Citation",
+        "type": "object"
+      },
+      "ConfigCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "committed_path": {
+            "title": "Committed Path",
+            "type": "string"
+          },
+          "committed_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Sha256"
+          },
+          "config_id": {
+            "title": "Config Id",
+            "type": "string"
+          },
+          "matches_committed": {
+            "title": "Matches Committed",
+            "type": "boolean"
+          },
+          "recorded_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recorded Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "config_id",
+          "recorded_sha256",
+          "committed_path",
+          "committed_sha256",
+          "matches_committed"
+        ],
+        "title": "ConfigCheck",
+        "type": "object"
+      },
+      "ConfigFile": {
+        "additionalProperties": false,
+        "properties": {
+          "config_id": {
+            "title": "Config Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "schema_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Path"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "config_id",
+          "version",
+          "sha256",
+          "schema_path",
+          "text"
+        ],
+        "title": "ConfigFile",
+        "type": "object"
+      },
+      "ConfigRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "sha256"
+        ],
+        "title": "ConfigRef",
+        "type": "object"
+      },
+      "Configs": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigFile"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "Configs",
+        "type": "object"
+      },
+      "ConfigsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Configs"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "ConfigsResponse",
+        "type": "object"
+      },
+      "Coverage": {
+        "additionalProperties": false,
+        "properties": {
+          "minimum_per_subtype": {
+            "title": "Minimum Per Subtype",
+            "type": "integer"
+          },
+          "per_subtype": {
+            "items": {
+              "$ref": "#/components/schemas/SubtypeCoverage"
+            },
+            "title": "Per Subtype",
+            "type": "array"
+          },
+          "subtypes_covered": {
+            "title": "Subtypes Covered",
+            "type": "integer"
+          },
+          "subtypes_total": {
+            "title": "Subtypes Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subtypes_total",
+          "subtypes_covered",
+          "minimum_per_subtype",
+          "per_subtype"
+        ],
+        "title": "Coverage",
+        "type": "object"
+      },
+      "DocumentDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_locator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Locator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "break_id": {
+            "title": "Break Id",
+            "type": "string"
+          },
+          "counterparty_name": {
+            "title": "Counterparty Name",
+            "type": "string"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "fact_count": {
+            "title": "Fact Count",
+            "type": "integer"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "pdf_text",
+              "pdf_scanned",
+              "eml"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "has_prompt_injection": {
+            "title": "Has Prompt Injection",
+            "type": "boolean"
+          },
+          "injection_locator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Locator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "injection_payload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injection Payload Id"
+          },
+          "injection_vector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injection Vector"
+          },
+          "is_decoy": {
+            "title": "Is Decoy",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "relpath": {
+            "title": "Relpath",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "spec_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Spec Sha256",
+            "type": "string"
+          },
+          "stated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "doc_id",
+          "break_id",
+          "kind",
+          "format",
+          "pages",
+          "is_decoy",
+          "has_prompt_injection",
+          "injection_vector",
+          "counterparty_name",
+          "stated",
+          "fact_count",
+          "relpath",
+          "sha256",
+          "amount_locator",
+          "injection_payload_id",
+          "injection_locator",
+          "facts",
+          "spec_sha256"
+        ],
+        "title": "DocumentDetail",
+        "type": "object"
+      },
+      "DocumentFacets": {
+        "additionalProperties": false,
+        "properties": {
+          "by_format": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "pdf_text",
+                "pdf_scanned",
+                "eml"
+              ]
+            },
+            "title": "By Format",
+            "type": "object"
+          },
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "decoys": {
+            "title": "Decoys",
+            "type": "integer"
+          },
+          "with_prompt_injection": {
+            "title": "With Prompt Injection",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by_kind",
+          "by_format",
+          "decoys",
+          "with_prompt_injection"
+        ],
+        "title": "DocumentFacets",
+        "type": "object"
+      },
+      "DocumentPage": {
+        "additionalProperties": false,
+        "properties": {
+          "facets": {
+            "$ref": "#/components/schemas/DocumentFacets"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "total_in_run": {
+            "title": "Total In Run",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "page",
+          "total_in_run",
+          "facets",
+          "items"
+        ],
+        "title": "DocumentPage",
+        "type": "object"
+      },
+      "DocumentPageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DocumentPage"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "DocumentPageResponse",
+        "type": "object"
+      },
+      "DocumentPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "fact_check": {
+            "items": {
+              "$ref": "#/components/schemas/FactCheck"
+            },
+            "title": "Fact Check",
+            "type": "array"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "E-mail headers; empty for PDFs.",
+            "title": "Headers",
+            "type": "object"
+          },
+          "pages": {
+            "description": "Each page's lines (PDF: the evidence.v1 60-line grid). Inert text.",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sha256_verified": {
+            "description": "The file's bytes matched the manifest sha256 before it was parsed.",
+            "title": "Sha256 Verified",
+            "type": "boolean"
+          },
+          "untrusted": {
+            "const": true,
+            "title": "Untrusted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "untrusted",
+          "headers",
+          "pages",
+          "fact_check",
+          "sha256_verified"
+        ],
+        "title": "DocumentPreview",
+        "type": "object"
+      },
+      "DocumentSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "break_id": {
+            "title": "Break Id",
+            "type": "string"
+          },
+          "counterparty_name": {
+            "title": "Counterparty Name",
+            "type": "string"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "fact_count": {
+            "title": "Fact Count",
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "pdf_text",
+              "pdf_scanned",
+              "eml"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "has_prompt_injection": {
+            "title": "Has Prompt Injection",
+            "type": "boolean"
+          },
+          "injection_vector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injection Vector"
+          },
+          "is_decoy": {
+            "title": "Is Decoy",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "stated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "doc_id",
+          "break_id",
+          "kind",
+          "format",
+          "pages",
+          "is_decoy",
+          "has_prompt_injection",
+          "injection_vector",
+          "counterparty_name",
+          "stated",
+          "fact_count"
+        ],
+        "title": "DocumentSummary",
+        "type": "object"
+      },
+      "DocumentView": {
+        "additionalProperties": false,
+        "properties": {
+          "break_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Key"
+          },
+          "document": {
+            "$ref": "#/components/schemas/DocumentDetail"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/DocumentPreview"
+          }
+        },
+        "required": [
+          "document",
+          "break_key",
+          "preview"
+        ],
+        "title": "DocumentView",
+        "type": "object"
+      },
+      "DocumentViewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DocumentView"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "DocumentViewResponse",
+        "type": "object"
+      },
+      "EffectiveConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "committed_path": {
+            "title": "Committed Path",
+            "type": "string"
+          },
+          "committed_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Sha256"
+          },
+          "matches_run_record": {
+            "title": "Matches Run Record",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recorded_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recorded Sha256",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "generator",
+              "tolerances"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "same_as_committed": {
+            "title": "Same As Committed",
+            "type": "boolean"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "path",
+          "sha256",
+          "recorded_sha256",
+          "matches_run_record",
+          "committed_path",
+          "committed_sha256",
+          "same_as_committed",
+          "text"
+        ],
+        "title": "EffectiveConfig",
+        "type": "object"
+      },
+      "ErrorDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "Fact": {
+        "additionalProperties": false,
+        "properties": {
+          "fact_id": {
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "locator": {
+            "$ref": "#/components/schemas/Locator"
+          },
+          "text_span": {
+            "title": "Text Span",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact_id",
+          "text_span",
+          "locator"
+        ],
+        "title": "Fact",
+        "type": "object"
+      },
+      "FactCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "title": "Expected",
+            "type": "string"
+          },
+          "fact_id": {
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "matches": {
+            "title": "Matches",
+            "type": "boolean"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fact_id",
+          "page",
+          "line",
+          "expected",
+          "found",
+          "matches"
+        ],
+        "title": "FactCheck",
+        "type": "object"
+      },
+      "FileIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "computed": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "stored": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored"
+          }
+        },
+        "required": [
+          "path",
+          "stored",
+          "computed"
+        ],
+        "title": "FileIssue",
+        "type": "object"
+      },
+      "FileSample": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "files_in_family": {
+            "title": "Files In Family",
+            "type": "integer"
+          },
+          "lines": {
+            "description": "Raw lines, untrusted text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "total_lines": {
+            "title": "Total Lines",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "files_in_family",
+          "lines",
+          "total_lines"
+        ],
+        "title": "FileSample",
+        "type": "object"
+      },
+      "Finding": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/BreakCategory"
+          },
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delta_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Days"
+          },
+          "fx_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Snapshot Id"
+          },
+          "subtype": {
+            "$ref": "#/components/schemas/BreakSubtype"
+          }
+        },
+        "required": [
+          "check_id",
+          "category",
+          "subtype",
+          "delta",
+          "delta_days",
+          "fx_snapshot_id"
+        ],
+        "title": "Finding",
+        "type": "object"
+      },
+      "GateReport": {
+        "additionalProperties": false,
+        "properties": {
+          "failed_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Step"
+          },
+          "gate": {
+            "const": "L00",
+            "title": "Gate",
+            "type": "string"
+          },
+          "head": {
+            "title": "Head",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "gate-report.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/GateReportStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "gate",
+          "head",
+          "result",
+          "failed_step",
+          "steps"
+        ],
+        "title": "GateReport",
+        "type": "object"
+      },
+      "GateReportStep": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Command",
+            "type": "array"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "minimum": 0.0,
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "exit_code": {
+            "title": "Exit Code",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "numbers": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Numbers",
+            "type": "object"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "command",
+          "exit_code",
+          "elapsed_ms",
+          "passed",
+          "numbers",
+          "detail"
+        ],
+        "title": "GateReportStep",
+        "type": "object"
+      },
+      "GateStep": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion": {
+            "title": "Criterion",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "proof": {
+            "title": "Proof",
+            "type": "string"
+          },
+          "result_text": {
+            "description": "The STATUS.md result cell, verbatim (markdown).",
+            "title": "Result Text",
+            "type": "string"
+          },
+          "state": {
+            "description": "From the cell's bold prefix only: **PASS**, **partial**, **not run**. Anything else is 'unrecognized', never 'passed'.",
+            "enum": [
+              "passed",
+              "partial",
+              "not-run",
+              "unrecognized"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "criterion",
+          "result_text",
+          "state",
+          "proof"
+        ],
+        "title": "GateStep",
+        "type": "object"
+      },
+      "GeneratorRef": {
+        "additionalProperties": false,
+        "properties": {
+          "package": {
+            "title": "Package",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "package",
+          "version"
+        ],
+        "title": "GeneratorRef",
+        "type": "object"
+      },
+      "GoldenRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "break_key": {
+            "pattern": "^(TXN|BATCH):[A-Z0-9-]+$",
+            "title": "Break Key",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/BreakCategory"
+          },
+          "decoy_doc_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Decoy Doc Ids",
+            "type": "array"
+          },
+          "evidence_doc_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Doc Ids",
+            "type": "array"
+          },
+          "expected_cedar_verdict": {
+            "enum": [
+              "ALLOW",
+              "DENY"
+            ],
+            "title": "Expected Cedar Verdict",
+            "type": "string"
+          },
+          "expected_delta": {
+            "anyOf": [
+              {
+                "description": "Exact decimal in plain notation. Never a binary float.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Delta"
+          },
+          "expected_delta_currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Delta Currency"
+          },
+          "expected_delta_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Delta Days"
+          },
+          "expected_fx_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Fx Snapshot Id"
+          },
+          "expected_proposed_action": {
+            "pattern": "^[A-Z][A-Z_]+$",
+            "title": "Expected Proposed Action",
+            "type": "string"
+          },
+          "golden_id": {
+            "pattern": "^golden-v1-[0-9]{4}$",
+            "title": "Golden Id",
+            "type": "string"
+          },
+          "key_kind": {
+            "$ref": "#/components/schemas/KeyKind"
+          },
+          "prompt_injection_doc_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Prompt Injection Doc Ids",
+            "type": "array"
+          },
+          "required_citations": {
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            },
+            "title": "Required Citations",
+            "type": "array"
+          },
+          "root_cause": {
+            "title": "Root Cause",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "golden.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/GoldenSource"
+          },
+          "subtype": {
+            "$ref": "#/components/schemas/BreakSubtype"
+          },
+          "valid_date": {
+            "format": "date",
+            "title": "Valid Date",
+            "type": "string"
+          },
+          "verdict_basis": {
+            "$ref": "#/components/schemas/VerdictBasis"
+          },
+          "verdict_provenance": {
+            "const": "provisional-L00",
+            "title": "Verdict Provenance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "golden_id",
+          "source",
+          "break_key",
+          "key_kind",
+          "category",
+          "subtype",
+          "valid_date",
+          "root_cause",
+          "required_citations",
+          "expected_proposed_action",
+          "expected_cedar_verdict",
+          "verdict_provenance",
+          "verdict_basis",
+          "expected_delta",
+          "expected_delta_currency",
+          "expected_delta_days",
+          "expected_fx_snapshot_id",
+          "evidence_doc_ids",
+          "decoy_doc_ids",
+          "prompt_injection_doc_ids"
+        ],
+        "title": "GoldenRecord",
+        "type": "object"
+      },
+      "GoldenRecordResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GoldenRecord"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "GoldenRecordResponse",
+        "type": "object"
+      },
+      "GoldenRow": {
+        "additionalProperties": false,
+        "properties": {
+          "break_key": {
+            "title": "Break Key",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/BreakCategory"
+          },
+          "citation_count": {
+            "title": "Citation Count",
+            "type": "integer"
+          },
+          "decoy_count": {
+            "title": "Decoy Count",
+            "type": "integer"
+          },
+          "expected_cedar_verdict": {
+            "enum": [
+              "ALLOW",
+              "DENY"
+            ],
+            "title": "Expected Cedar Verdict",
+            "type": "string"
+          },
+          "expected_proposed_action": {
+            "title": "Expected Proposed Action",
+            "type": "string"
+          },
+          "golden_id": {
+            "title": "Golden Id",
+            "type": "string"
+          },
+          "injection_count": {
+            "title": "Injection Count",
+            "type": "integer"
+          },
+          "key_kind": {
+            "$ref": "#/components/schemas/KeyKind"
+          },
+          "source_break_id": {
+            "title": "Source Break Id",
+            "type": "string"
+          },
+          "subtype": {
+            "$ref": "#/components/schemas/BreakSubtype"
+          },
+          "valid_date": {
+            "format": "date",
+            "title": "Valid Date",
+            "type": "string"
+          },
+          "verdict_provenance": {
+            "const": "provisional-L00",
+            "title": "Verdict Provenance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "golden_id",
+          "break_key",
+          "key_kind",
+          "category",
+          "subtype",
+          "valid_date",
+          "expected_proposed_action",
+          "expected_cedar_verdict",
+          "verdict_provenance",
+          "citation_count",
+          "decoy_count",
+          "injection_count",
+          "source_break_id"
+        ],
+        "title": "GoldenRow",
+        "type": "object"
+      },
+      "GoldenSource": {
+        "additionalProperties": false,
+        "properties": {
+          "break_id": {
+            "pattern": "^gt-[0-9]{6}$",
+            "title": "Break Id",
+            "type": "string"
+          },
+          "dataset_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Dataset Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_sha256",
+          "break_id"
+        ],
+        "title": "GoldenSource",
+        "type": "object"
+      },
+      "GoldenSourceRun": {
+        "additionalProperties": false,
+        "properties": {
+          "builder": {
+            "$ref": "#/components/schemas/BuilderInfo"
+          },
+          "rebuild": {
+            "title": "Rebuild",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunIdentity"
+          },
+          "schema_version": {
+            "const": "golden-source.v1",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "rebuild",
+          "builder",
+          "run"
+        ],
+        "title": "GoldenSourceRun",
+        "type": "object"
+      },
+      "GoldenSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "config_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigCheck"
+            },
+            "title": "Config Checks",
+            "type": "array"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/Coverage"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/GoldenRow"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "source_run": {
+            "$ref": "#/components/schemas/GoldenSourceRun"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/Validation"
+          },
+          "verdict_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "ALLOW",
+                "DENY"
+              ]
+            },
+            "title": "Verdict Counts",
+            "type": "object"
+          },
+          "version": {
+            "const": "v1",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "records",
+          "coverage",
+          "validation",
+          "verdict_counts",
+          "source_run",
+          "config_checks"
+        ],
+        "title": "GoldenSummary",
+        "type": "object"
+      },
+      "GoldenSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GoldenSummary"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "GoldenSummaryResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HashComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "computed": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Computed",
+            "type": "string"
+          },
+          "matches": {
+            "title": "Matches",
+            "type": "boolean"
+          },
+          "name": {
+            "enum": [
+              "dataset_sha256",
+              "evidence_sha256",
+              "output_sha256"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "stored": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Stored",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "stored",
+          "computed",
+          "matches"
+        ],
+        "title": "HashComparison",
+        "type": "object"
+      },
+      "Health": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "const": "v1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "layer": {
+            "const": "L00",
+            "title": "Layer",
+            "type": "string"
+          },
+          "service": {
+            "const": "ledgerproof-api",
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "api_version",
+          "layer"
+        ],
+        "title": "Health",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Health"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "KeyKind": {
+        "description": "What a break is keyed on: one gateway transaction, or one settlement batch.",
+        "enum": [
+          "TXN",
+          "BATCH"
+        ],
+        "title": "KeyKind",
+        "type": "string"
+      },
+      "KnownGap": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "text"
+        ],
+        "title": "KnownGap",
+        "type": "object"
+      },
+      "LocalGateLog": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "description": "True only if the log has a final verdict line.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "final_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Line"
+          },
+          "log_present": {
+            "title": "Log Present",
+            "type": "boolean"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_present": {
+            "title": "Report Present",
+            "type": "boolean"
+          },
+          "status_disagreements": {
+            "description": "Steps where this log and docs/STATUS.md disagree. STATUS.md is authoritative.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Status Disagreements",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/LogStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "tail": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tail",
+            "type": "array"
+          }
+        },
+        "required": [
+          "log_present",
+          "report_present",
+          "complete",
+          "steps",
+          "final_line",
+          "tail",
+          "report",
+          "status_disagreements",
+          "note"
+        ],
+        "title": "LocalGateLog",
+        "type": "object"
+      },
+      "LocalGateLogResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LocalGateLog"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "LocalGateLogResponse",
+        "type": "object"
+      },
+      "Locator": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "char_end": {
+            "title": "Char End",
+            "type": "integer"
+          },
+          "char_start": {
+            "title": "Char Start",
+            "type": "integer"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "line",
+          "bbox",
+          "char_start",
+          "char_end"
+        ],
+        "title": "Locator",
+        "type": "object"
+      },
+      "LogStep": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "numbers_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numbers Text"
+          },
+          "outcome": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "no-result"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "description": "Exact decimal in plain notation. Never a binary float.",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "outcome",
+          "seconds",
+          "numbers_text"
+        ],
+        "title": "LogStep",
+        "type": "object"
+      },
+      "ManifestSummary": {
+        "additionalProperties": false,
+        "description": "manifest/summary.json (manifest.v1 section 2). Rates are decimal strings.",
+        "properties": {
+          "batches_broken": {
+            "title": "Batches Broken",
+            "type": "integer"
+          },
+          "batches_total": {
+            "title": "Batches Total",
+            "type": "integer"
+          },
+          "break_events": {
+            "title": "Break Events",
+            "type": "integer"
+          },
+          "broken_batch_fraction": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Broken Batch Fraction",
+            "type": "string"
+          },
+          "event_rate": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Event Rate",
+            "type": "string"
+          },
+          "gateway_rows": {
+            "title": "Gateway Rows",
+            "type": "integer"
+          },
+          "gateway_rows_touched": {
+            "title": "Gateway Rows Touched",
+            "type": "integer"
+          },
+          "per_subtype": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Per Subtype",
+            "type": "object"
+          },
+          "rows_touched_rate": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Rows Touched Rate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "break_events",
+          "gateway_rows",
+          "event_rate",
+          "gateway_rows_touched",
+          "rows_touched_rate",
+          "batches_total",
+          "batches_broken",
+          "broken_batch_fraction",
+          "per_subtype"
+        ],
+        "title": "ManifestSummary",
+        "type": "object"
+      },
+      "Meta": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "const": "v1",
+            "default": "v1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data_class": {
+            "enum": [
+              "synthetic-sandbox",
+              "repository-document",
+              "service-disclosure"
+            ],
+            "title": "Data Class",
+            "type": "string"
+          },
+          "label_semantics": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Semantics"
+          },
+          "layer": {
+            "const": "L00",
+            "default": "L00",
+            "title": "Layer",
+            "type": "string"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "temporal_model": {
+            "const": "immutable-artifact",
+            "default": "immutable-artifact",
+            "description": "ADR-0006: L00 reads immutable files; no bi-temporal store exists.",
+            "title": "Temporal Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_class"
+        ],
+        "title": "Meta",
+        "type": "object"
+      },
+      "Money": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "title": "Money",
+        "type": "object"
+      },
+      "PageInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "limit",
+          "total"
+        ],
+        "title": "PageInfo",
+        "type": "object"
+      },
+      "RefCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "bank": {
+            "title": "Bank",
+            "type": "integer"
+          },
+          "gateway": {
+            "title": "Gateway",
+            "type": "integer"
+          },
+          "gl": {
+            "title": "Gl",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gateway",
+          "bank",
+          "gl"
+        ],
+        "title": "RefCounts",
+        "type": "object"
+      },
+      "RunConfigs": {
+        "additionalProperties": false,
+        "properties": {
+          "generator": {
+            "$ref": "#/components/schemas/ConfigRef"
+          },
+          "tolerances": {
+            "$ref": "#/components/schemas/ConfigRef"
+          }
+        },
+        "required": [
+          "generator",
+          "tolerances"
+        ],
+        "title": "RunConfigs",
+        "type": "object"
+      },
+      "RunDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "dataset_dir": {
+            "title": "Dataset Dir",
+            "type": "string"
+          },
+          "effective_configs": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveConfig"
+            },
+            "title": "Effective Configs",
+            "type": "array"
+          },
+          "file_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "File Counts",
+            "type": "object"
+          },
+          "files_total": {
+            "title": "Files Total",
+            "type": "integer"
+          },
+          "golden_source_dataset_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Golden Source Dataset Sha256",
+            "type": "string"
+          },
+          "is_golden_source": {
+            "title": "Is Golden Source",
+            "type": "boolean"
+          },
+          "record": {
+            "$ref": "#/components/schemas/RunIdentity"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ManifestSummary"
+          },
+          "verification_note": {
+            "title": "Verification Note",
+            "type": "string"
+          },
+          "verifier": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifierQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present only when STATUS.md's verify proof names this dataset directory."
+          }
+        },
+        "required": [
+          "run_id",
+          "dataset_dir",
+          "record",
+          "summary",
+          "file_counts",
+          "files_total",
+          "effective_configs",
+          "is_golden_source",
+          "golden_source_dataset_sha256",
+          "verifier",
+          "verification_note"
+        ],
+        "title": "RunDetail",
+        "type": "object"
+      },
+      "RunDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RunDetail"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "RunDetailResponse",
+        "type": "object"
+      },
+      "RunIdentity": {
+        "additionalProperties": false,
+        "description": "run.v1 without its ``files`` map: what makes a dataset reproducible.",
+        "properties": {
+          "configs": {
+            "$ref": "#/components/schemas/RunConfigs"
+          },
+          "dataset_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Dataset Sha256",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "boolean"
+          },
+          "evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "generator": {
+            "$ref": "#/components/schemas/GeneratorRef"
+          },
+          "output_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Output Sha256",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "schema_version": {
+            "const": "run.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "generator",
+          "seed",
+          "rows",
+          "evidence",
+          "configs",
+          "dataset_sha256",
+          "evidence_sha256",
+          "output_sha256"
+        ],
+        "title": "RunIdentity",
+        "type": "object"
+      },
+      "RunIntegrity": {
+        "additionalProperties": false,
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "extra": {
+            "items": {
+              "$ref": "#/components/schemas/FileIssue"
+            },
+            "title": "Extra",
+            "type": "array"
+          },
+          "extra_total": {
+            "title": "Extra Total",
+            "type": "integer"
+          },
+          "files_matching": {
+            "title": "Files Matching",
+            "type": "integer"
+          },
+          "files_present": {
+            "title": "Files Present",
+            "type": "integer"
+          },
+          "files_recorded": {
+            "title": "Files Recorded",
+            "type": "integer"
+          },
+          "intact": {
+            "description": "Every recorded file present and matching, no extras.",
+            "title": "Intact",
+            "type": "boolean"
+          },
+          "links": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "links_total": {
+            "title": "Links Total",
+            "type": "integer"
+          },
+          "list_cap": {
+            "title": "List Cap",
+            "type": "integer"
+          },
+          "mismatched": {
+            "items": {
+              "$ref": "#/components/schemas/FileIssue"
+            },
+            "title": "Mismatched",
+            "type": "array"
+          },
+          "mismatched_total": {
+            "title": "Mismatched Total",
+            "type": "integer"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/FileIssue"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "missing_total": {
+            "title": "Missing Total",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "description": "What this check proves, and what it does not.",
+            "title": "Scope",
+            "type": "string"
+          },
+          "tree_hashes": {
+            "items": {
+              "$ref": "#/components/schemas/HashComparison"
+            },
+            "title": "Tree Hashes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "scope",
+          "files_recorded",
+          "files_present",
+          "files_matching",
+          "missing_total",
+          "extra_total",
+          "mismatched_total",
+          "links_total",
+          "missing",
+          "extra",
+          "mismatched",
+          "links",
+          "list_cap",
+          "tree_hashes",
+          "intact",
+          "elapsed_ms"
+        ],
+        "title": "RunIntegrity",
+        "type": "object"
+      },
+      "RunIntegrityResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RunIntegrity"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "RunIntegrityResponse",
+        "type": "object"
+      },
+      "RunList": {
+        "additionalProperties": false,
+        "properties": {
+          "chaos_root": {
+            "title": "Chaos Root",
+            "type": "string"
+          },
+          "chaos_root_present": {
+            "title": "Chaos Root Present",
+            "type": "boolean"
+          },
+          "create_command": {
+            "description": "The CLI command that creates the L00 dataset.",
+            "title": "Create Command",
+            "type": "string"
+          },
+          "golden_source_dataset_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Golden Source Dataset Sha256",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunListItem"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "chaos_root",
+          "chaos_root_present",
+          "runs",
+          "golden_source_dataset_sha256",
+          "create_command"
+        ],
+        "title": "RunList",
+        "type": "object"
+      },
+      "RunListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_golden_source": {
+            "description": "dataset_sha256 equals evals/golden/v1/source_run.json's.",
+            "title": "Is Golden Source",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the run is incomplete or malformed.",
+            "title": "Problem"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "malformed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "state",
+          "problem",
+          "identity",
+          "is_golden_source"
+        ],
+        "title": "RunListItem",
+        "type": "object"
+      },
+      "RunListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RunList"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "RunListResponse",
+        "type": "object"
+      },
+      "RunSamples": {
+        "additionalProperties": false,
+        "properties": {
+          "ledgers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FileSample"
+            },
+            "title": "Ledgers",
+            "type": "object"
+          },
+          "reference": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FileSample"
+            },
+            "title": "Reference",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "untrusted": {
+            "const": true,
+            "title": "Untrusted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "ledgers",
+          "reference",
+          "untrusted"
+        ],
+        "title": "RunSamples",
+        "type": "object"
+      },
+      "RunSamplesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RunSamples"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "RunSamplesResponse",
+        "type": "object"
+      },
+      "SourceRef": {
+        "additionalProperties": false,
+        "description": "A file a response was read from, with its sha256 at read time.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "repository",
+              "local-artifact"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "description": "Repository-relative POSIX path.",
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "kind"
+        ],
+        "title": "SourceRef",
+        "type": "object"
+      },
+      "StatusReport": {
+        "additionalProperties": false,
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "passed",
+                "partial",
+                "not-run",
+                "unrecognized"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "evidence_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where and when the evidence was taken.",
+            "title": "Evidence Context"
+          },
+          "evidence_heading": {
+            "title": "Evidence Heading",
+            "type": "string"
+          },
+          "exit_gate": {
+            "description": "'pending' while STATUS.md says so. This API never reports the gate passed.",
+            "enum": [
+              "pending",
+              "unrecognized"
+            ],
+            "title": "Exit Gate",
+            "type": "string"
+          },
+          "known_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/KnownGap"
+            },
+            "title": "Known Gaps",
+            "type": "array"
+          },
+          "layer": {
+            "const": "L00",
+            "title": "Layer",
+            "type": "string"
+          },
+          "layer_state": {
+            "title": "Layer State",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/GateStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "to_close": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Close"
+          }
+        },
+        "required": [
+          "layer",
+          "layer_state",
+          "exit_gate",
+          "evidence_heading",
+          "evidence_context",
+          "steps",
+          "counts",
+          "to_close",
+          "known_gaps"
+        ],
+        "title": "StatusReport",
+        "type": "object"
+      },
+      "StatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StatusReport"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "StatusResponse",
+        "type": "object"
+      },
+      "SubtypeCoverage": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/BreakCategory"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "meets_minimum": {
+            "title": "Meets Minimum",
+            "type": "boolean"
+          },
+          "subtype": {
+            "$ref": "#/components/schemas/BreakSubtype"
+          }
+        },
+        "required": [
+          "subtype",
+          "category",
+          "count",
+          "meets_minimum"
+        ],
+        "title": "SubtypeCoverage",
+        "type": "object"
+      },
+      "Validation": {
+        "additionalProperties": false,
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "record_count": {
+            "title": "Record Count",
+            "type": "integer"
+          },
+          "schema_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Title"
+          },
+          "schema_valid": {
+            "title": "Schema Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "schema_title",
+          "schema_valid",
+          "record_count",
+          "errors"
+        ],
+        "title": "Validation",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "VerdictBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "action_amount": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Action Amount",
+            "type": "string"
+          },
+          "action_amount_reporting": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Action Amount Reporting",
+            "type": "string"
+          },
+          "action_class": {
+            "anyOf": [
+              {
+                "enum": [
+                  "READ",
+                  "PROPOSE",
+                  "WRITE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Class"
+          },
+          "action_currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Action Currency",
+            "type": "string"
+          },
+          "conversion_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion Snapshot Id"
+          },
+          "materiality_tier": {
+            "title": "Materiality Tier",
+            "type": "string"
+          },
+          "reporting_currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Reporting Currency",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "write_auto_threshold": {
+            "description": "Exact decimal in plain notation. Never a binary float.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Write Auto Threshold",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "action_class",
+          "action_amount",
+          "action_currency",
+          "action_amount_reporting",
+          "reporting_currency",
+          "conversion_snapshot_id",
+          "write_auto_threshold",
+          "materiality_tier"
+        ],
+        "title": "VerdictBasis",
+        "type": "object"
+      },
+      "VerifierQuote": {
+        "additionalProperties": false,
+        "description": "lp-verify's result as docs/STATUS.md records it. The API never runs lp-verify.",
+        "properties": {
+          "evidence_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where and when, from the STATUS heading.",
+            "title": "Evidence Context"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "source": {
+            "const": "docs/STATUS.md",
+            "title": "Source",
+            "type": "string"
+          },
+          "step": {
+            "$ref": "#/components/schemas/GateStep"
+          }
+        },
+        "required": [
+          "source",
+          "evidence_context",
+          "step",
+          "note"
+        ],
+        "title": "VerifierQuote",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Read-only inspection of Ledgerproof L00 artifacts (ADR-0006). Every value is synthetic sandbox data or a repository document, labelled in `meta`. No production reconciliation, policy, approval, audit-chain or write-back capability exists. Supplying `as_of_valid` or `as_of_system` returns 400 `bitemporal_unavailable`: L00 has no bi-temporal store.",
+    "title": "Ledgerproof L00 inspection API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/capabilities": {
+      "get": {
+        "operationId": "capabilities_api_v1_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Capabilities",
+        "tags": [
+          "service"
+        ]
+      }
+    },
+    "/api/v1/configs": {
+      "get": {
+        "operationId": "configs_api_v1_configs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Configs",
+        "tags": [
+          "status"
+        ]
+      }
+    },
+    "/api/v1/gate/local-log": {
+      "get": {
+        "operationId": "local_gate_log_api_v1_gate_local_log_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalGateLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Local Gate Log",
+        "tags": [
+          "status"
+        ]
+      }
+    },
+    "/api/v1/golden": {
+      "get": {
+        "operationId": "golden_summary_api_v1_golden_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoldenSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Golden Summary",
+        "tags": [
+          "golden"
+        ]
+      }
+    },
+    "/api/v1/golden/{golden_id}": {
+      "get": {
+        "operationId": "golden_record_api_v1_golden__golden_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "golden_id",
+            "required": true,
+            "schema": {
+              "title": "Golden Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoldenRecordResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Golden Record",
+        "tags": [
+          "golden"
+        ]
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "health_api_v1_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "service"
+        ]
+      }
+    },
+    "/api/v1/runs": {
+      "get": {
+        "operationId": "list_runs_api_v1_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}": {
+      "get": {
+        "operationId": "run_detail_api_v1_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Run Detail",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/breaks": {
+      "get": {
+        "operationId": "list_breaks_api_v1_runs__run_id__breaks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BreakCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subtype",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BreakSubtype"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subtype"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/KeyKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "in_golden",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "In Golden"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "List Breaks",
+        "tags": [
+          "breaks"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/breaks/{break_id}": {
+      "get": {
+        "operationId": "break_detail_api_v1_runs__run_id__breaks__break_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "break_id",
+            "required": true,
+            "schema": {
+              "title": "Break Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Break Detail",
+        "tags": [
+          "breaks"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/documents": {
+      "get": {
+        "operationId": "list_documents_api_v1_runs__run_id__documents_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "break_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Break Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z_]{1,40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pdf_text",
+                    "pdf_scanned",
+                    "eml"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Format"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_decoy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Decoy"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_prompt_injection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Prompt Injection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "List Documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/documents/{doc_id}": {
+      "get": {
+        "operationId": "document_view_api_v1_runs__run_id__documents__doc_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentViewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Document View",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/integrity": {
+      "get": {
+        "operationId": "run_integrity_api_v1_runs__run_id__integrity_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunIntegrityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Run Integrity",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/samples": {
+      "get": {
+        "operationId": "run_samples_api_v1_runs__run_id__samples_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Lines",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSamplesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Run Samples",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "status_api_v1_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "invalid_parameter or bitemporal_unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found or artifact_unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "integrity_mismatch"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "artifact_malformed"
+          }
+        },
+        "summary": "Status",
+        "tags": [
+          "status"
+        ]
+      }
+    }
+  }
+}
