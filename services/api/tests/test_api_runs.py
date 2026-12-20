@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-RUN = "seed-4-rows-2500"
+RUN = "seed-1-rows-2500"
 Client = Callable[[Path], TestClient]
 
 
@@ -26,10 +26,10 @@ def test_api_runs_lists_the_generated_run(shared_client: TestClient) -> None:
     [run] = body["data"]["runs"]
     assert run["run_id"] == RUN
     assert run["state"] == "complete"
-    assert run["identity"]["seed"] == 4
+    assert run["identity"]["seed"] == 1
     assert run["identity"]["rows"] == 2500
     assert run["identity"]["evidence"] is True
-    assert run["is_golden_source"] is False  # seed 4 is not golden v1's dataset
+    assert run["is_golden_source"] is False  # seed 1 is not golden v1's dataset
     assert body["meta"]["data_class"] == "synthetic-sandbox"
     assert body["meta"]["sources"][0]["kind"] == "local-artifact"
 

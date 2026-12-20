@@ -12,9 +12,11 @@ from pathlib import Path
 from ledgerproof.api.errors import (
     ArtifactMalformedError,
     ArtifactUnavailableError,
+    IntegrityMismatchError,
     NotFoundError,
 )
 from ledgerproof.api.models.common import SourceRef
+from ledgerproof.api.models.documents import DocumentView
 from ledgerproof.api.models.runs import RunIdentity, RunListItem, RunRecord
 from ledgerproof.api.models.status import (
     ConfigFile,
@@ -22,7 +24,7 @@ from ledgerproof.api.models.status import (
     LocalGateLog,
     StatusReport,
 )
-from ledgerproof.api.readers import configs, gate_log, golden, manifest, runs
+from ledgerproof.api.readers import configs, evidence, gate_log, golden, manifest, runs
 from ledgerproof.api.readers.files import ReadFile, read_file
 from ledgerproof.api.readers.golden import GoldenSet
 from ledgerproof.api.readers.manifest import Breaks, Documents
@@ -183,6 +185,31 @@ class SandboxStore:
         if key not in self._documents:
             self._documents[key] = manifest.parse_documents(read.data)
         return self._documents[key], (record_file.source, read.source)
+
+    def document_view(self, run_id: str, doc_id: str) -> tuple[DocumentView, tuple[SourceRef, ...]]:
+        documents, sources = self.documents(run_id)
+        doc = documents.by_id.get(doc_id)
+        if doc is None:
+            msg = f"{doc_id} is not in {run_id}'s documents manifest"
+            raise NotFoundError(msg)
+        suffix = ".eml" if doc.format == "eml" else ".pdf"
+        if doc.relpath != f"evidence/{doc_id}{suffix}":
+            msg = f"{doc_id}: relpath {doc.relpath!r} breaks evidence.v1"
+            raise ArtifactMalformedError(msg)
+        record, _ = self.run_record(run_id)
+        read = self.run_file(run_id, record, doc.relpath)
+        if read.source.sha256 != doc.sha256:
+            msg = f"{doc.relpath} does not match the sha256 in manifest/documents.parquet"
+            detail = f"manifest {doc.sha256}, computed {read.source.sha256}"
+            raise IntegrityMismatchError(msg, detail)
+        breaks, _ = self.breaks(run_id)
+        owner = next((b for b in breaks.rows if b.break_id == doc.break_id), None)
+        view = DocumentView(
+            document=doc,
+            break_key=owner.break_key if owner else None,
+            preview=evidence.preview(doc, read.data),
+        )
+        return view, (*sources, read.source)
 
 
 def _item(run_id: str, state: str, problem: str) -> RunListItem:

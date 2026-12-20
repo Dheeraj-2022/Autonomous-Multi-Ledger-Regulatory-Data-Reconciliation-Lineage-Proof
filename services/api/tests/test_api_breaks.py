@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
-RUN = "seed-4-rows-2500"
+RUN = "seed-1-rows-2500"
 DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 Client = Callable[[Path], TestClient]
 

@@ -59,7 +59,7 @@ def sandbox_repo(tmp_path: Path) -> Path:
     return root
 
 
-RUN_ID = "seed-4-rows-2500"
+RUN_ID = "seed-1-rows-2500"
 
 
 @pytest.fixture(scope="session")
@@ -87,7 +87,7 @@ def dataset_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     config = tmp_path_factory.mktemp("config") / "small.v1.yaml"
     config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     out = tmp_path_factory.mktemp("dataset") / RUN_ID
-    argv = ["generate", "--seed", "4", "--rows", "2500", "--config", str(config)]
+    argv = ["generate", "--seed", "1", "--rows", "2500", "--config", str(config)]
     code = main([*argv, "--out", str(out), "--workers", "1", "--evidence", "all"])
     assert code == 0
     return out
