@@ -78,8 +78,38 @@ def test_real_contracts_are_all_kept() -> None:
         "golden-from-ground-truth",
         "generator-independent",
         "verify-own-reader",
+        "api-read-only",
     ):
         assert _real_config().has_section(f"importlinter:contract:{contract}")
+
+
+API_SECTION = "importlinter:contract:api-read-only"
+
+
+@pytest.mark.parametrize("imported", ["sqlite3", "psycopg", "subprocess", "temporalio", "boto3"])
+def test_api_read_only_contract_rejects_import(tmp_path: Path, imported: str) -> None:
+    """ADR-0006: the L00 inspection API never opens a DB, a workflow client or a process."""
+    config = _canary(
+        tmp_path,
+        {
+            "ledgerproof/api/__init__.py": "",
+            "ledgerproof/api/leak.py": f"import {imported}\n",
+        },
+        API_SECTION,
+    )
+    proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
+    assert proc.returncode != 0, proc.stdout
+    assert f"ledgerproof.api.leak -> {imported}" in " ".join(proc.stdout.split())
+
+
+def test_api_read_only_contract_passes_clean_tree(tmp_path: Path) -> None:
+    config = _canary(
+        tmp_path,
+        {"ledgerproof/api/__init__.py": "", "ledgerproof/api/ok.py": "import decimal\n"},
+        API_SECTION,
+    )
+    proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 @pytest.mark.parametrize("driver", ["sqlite3", "duckdb", "psycopg", "sqlalchemy", "boto3"])

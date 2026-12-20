@@ -38,6 +38,30 @@ forbidden_modules =
     botocore
     minio
 
+[importlinter:contract:api-read-only]
+name = ADR-0006: the L00 inspection API reads files only: no DB/object-store driver, workflow client or process execution
+type = forbidden
+source_modules =
+    ledgerproof.api
+forbidden_modules =
+    psycopg
+    psycopg2
+    psycopg_pool
+    asyncpg
+    sqlalchemy
+    duckdb
+    sqlite3
+    pymysql
+    pyodbc
+    redis
+    clickhouse_connect
+    boto3
+    botocore
+    minio
+    temporalio
+    subprocess
+    shutil
+
 [importlinter:contract:core-is-leaf]
 name = libs/core is the kernel: it imports no other ledgerproof package
 type = forbidden

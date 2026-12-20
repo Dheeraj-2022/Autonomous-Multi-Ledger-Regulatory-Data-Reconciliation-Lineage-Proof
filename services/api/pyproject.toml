@@ -1,10 +1,22 @@
 [project]
 name = "ledgerproof-api"
 version = "0.1.0"
-description = "Public API service. Empty until its layer."
+description = "L00 read-only inspection API over the golden sandbox artifacts (ADR-0006). No production capability."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "ledgerproof-core",
+    "pyarrow==26.0.1",
+    "pydantic>=2.14.4",
+    "pypdf>=6.0",
+    "jsonschema>=4.26.0",
+    "pyyaml>=6.0.4",
+    "fastapi>=0.168.3",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+lp-api = "ledgerproof.api.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
@@ -12,3 +24,6 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "ledgerproof.api"
+
+[tool.uv.sources]
+ledgerproof-core = { workspace = true }
