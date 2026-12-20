@@ -9,7 +9,7 @@
 UV := uv run --frozen
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-slow check pull up down nuke generate audit secrets-scan gate-L00
+.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00
 
 help: ## list targets
 	$(UV) python -m tools.make_help Makefile
@@ -40,9 +40,10 @@ typecheck: ## mypy --strict and tsc --noEmit
 	$(UV) mypy
 	$(UV) python -m tools.ts typecheck
 
-test: ## unit + property tests, then coverage gate (>= 90%, money/hash/oracle paths 100%)
+test: ## unit + property tests, then coverage gate (>= 90%, money/hash/oracle paths 100%), then workbench vitest
 	$(UV) pytest -m "not integration and not slow" --cov --cov-report=json:coverage.json --cov-report=term
 	$(UV) python -m tools.coverage_gate --report coverage.json
+	$(UV) python -m tools.ts test
 
 test-integration: ## integration tests against the running stack (needs `make up`)
 	$(UV) pytest -m integration
@@ -66,6 +67,12 @@ nuke: ## stop the local stack and delete its volumes
 
 generate: ## chaos dataset: seed 42, 100K rows
 	$(UV) lp-chaos generate --seed 42 --rows 100000 --force
+
+api: ## L00 read-only API on 127.0.0.1:8700 (lp-api serve; --host/--port to change)
+	$(UV) lp-api serve
+
+workbench: ## L00 workbench dev server on 127.0.0.1:5173, proxying /api to the API (run `make api` too)
+	$(UV) python -m tools.ts dev
 
 audit: ## dependency vulnerability audit (pip-audit over the hashed lock export + pnpm audit)
 	$(UV) python -m tools.audit

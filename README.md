@@ -52,6 +52,27 @@ Credentials live in the gitignored `infra/compose/.env`, which `tools/dev_env.py
 (the Langfuse login is `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD`). Image
 choices and pinning: [ADR-0004](docs/adr/0004-local-stack-and-pinning.md).
 
+## Workbench (L00, read-only)
+
+A local operator workbench shows what L00 produced: the gate state from `docs/STATUS.md`, the
+synthetic datasets with their labelled breaks and evidence, and golden set v1. It needs no
+Docker stack.
+
+```bash
+uv run lp-chaos generate --seed 42 --rows 100000 --force   # once: the dataset the screens read
+make api            # read-only API (lp-api) on http://127.0.0.1:8700
+make workbench      # React workbench on http://127.0.0.1:5173 (proxies /api to the API)
+```
+
+Both bind to `127.0.0.1`. The API is `GET`-only and has no auth, so do not expose it. Details:
+[`services/api/README.md`](services/api/README.md), [`apps/workbench/README.md`](apps/workbench/README.md),
+[ADR-0006](docs/adr/0006-l00-workbench-read-only-api.md).
+
+| Service | URL | Override |
+|---|---|---|
+| L00 read-only API | <http://127.0.0.1:8700/api/v1> | `lp-api serve --host/--port` |
+| Workbench (dev) | <http://127.0.0.1:5173> | `LP_WORKBENCH_HOST`, `LP_WORKBENCH_PORT`, `LP_API_URL` |
+
 ## Layout
 
 See CLAUDE.md §4. Python packages are PEP 420 namespace portions under `ledgerproof.*`

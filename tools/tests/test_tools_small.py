@@ -11,11 +11,26 @@ from tools import make_help, ts
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("action", ["typecheck", "lint", "fmt"])
+@pytest.mark.parametrize("action", ts.ACTIONS)
 def test_ts_commands_point_at_installed_entrypoints(action: str) -> None:
     for cmd in ts.commands(action):
         script = Path(cmd[1])
         assert script.is_file(), f"{script} missing: run `make bootstrap`"
+
+
+def test_ts_commands_call_node_directly_never_a_shell_shim() -> None:
+    """R11: the repo path holds spaces and '&', so no .cmd shim and no shell may parse it."""
+    for action in ts.ACTIONS:
+        for cmd in ts.commands(action):
+            assert not cmd[1].endswith((".cmd", ".ps1", ".sh"))
+
+
+def test_ts_gen_api_check_flag_is_passed_through() -> None:
+    assert ts.commands("gen-api", ["--check"])[0][-1] == "--check"
+    with pytest.raises(ValueError, match="takes no extra arguments"):
+        ts.commands("lint", ["--check"])
+    with pytest.raises(ValueError, match="unsupported"):
+        ts.commands("gen-api", ["--write-elsewhere"])
 
 
 def test_ts_unknown_action_raises() -> None:
@@ -26,6 +41,11 @@ def test_ts_unknown_action_raises() -> None:
 def test_ts_main_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     assert ts.main([]) == 2
     assert "usage" in capsys.readouterr().err
+    assert ts.main(["lint", "--check"]) == 2
+
+
+def test_ts_main_gen_api_check_passes_on_committed_schema() -> None:
+    assert ts.main(["gen-api", "--check"]) == 0
 
 
 @pytest.mark.parametrize("action", ["typecheck", "lint"])
@@ -34,7 +54,9 @@ def test_ts_main_runs_clean_on_workbench(action: str) -> None:
 
 
 def test_ts_main_propagates_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ts, "commands", lambda _action: [["node", "-e", "process.exit(3)"]])
+    monkeypatch.setattr(
+        ts, "commands", lambda _action, _extra=(): [["node", "-e", "process.exit(3)"]]
+    )
     assert ts.main(["lint"]) == 3
 
 

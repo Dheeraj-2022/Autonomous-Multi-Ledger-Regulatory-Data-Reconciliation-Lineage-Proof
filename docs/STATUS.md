@@ -25,6 +25,12 @@
   [ADR-0005](adr/0005-golden-set-v1-labeling.md).
 - **`make gate-L00`.** Runs `tools/gates/l00.py`: 8 steps, stopping at the first failure.
   It streams to `out/gates/L00-gate.log` and writes `out/gates/L00-report.json`.
+- **Workbench and read-only API** ([plan](plans/L00-workbench-plan.md),
+  [ADR-0006](adr/0006-l00-workbench-read-only-api.md)). `lp-api` (`make api`, 127.0.0.1:8700)
+  serves this file, the local gate log, configs, golden v1 and the `out/chaos` datasets with 15
+  `GET` routes. It refuses `as_of_*` with `400 bitemporal_unavailable` (L00-only exemption from
+  I-3). The React workbench (`make workbench`) reads only that API. It does not change the L00
+  exit gate state below and is not part of `make gate-L00`.
 
 ## L00 exit gate: evidence so far (local, Windows 11, 2026-12-18/19)
 
