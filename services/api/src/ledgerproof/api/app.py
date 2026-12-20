@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ledgerproof.api.errors import ApiError, BitemporalUnavailableError
 from ledgerproof.api.models.common import ErrorDetail, ErrorResponse
-from ledgerproof.api.routes import meta
+from ledgerproof.api.routes import meta, status
 from ledgerproof.api.settings import ApiSettings
 from ledgerproof.api.store import SandboxStore
 
@@ -89,5 +89,6 @@ def create_app(settings: ApiSettings) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.middleware("http")(_headers)
-    app.include_router(meta.router, prefix=API_PREFIX)
+    for router in (meta.router, status.router):
+        app.include_router(router, prefix=API_PREFIX)
     return app
