@@ -15,16 +15,17 @@ from ledgerproof.api.errors import (
     NotFoundError,
 )
 from ledgerproof.api.models.common import SourceRef
-from ledgerproof.api.models.runs import RunListItem, RunRecord
+from ledgerproof.api.models.runs import RunIdentity, RunListItem, RunRecord
 from ledgerproof.api.models.status import (
     ConfigFile,
     GateReport,
     LocalGateLog,
     StatusReport,
 )
-from ledgerproof.api.readers import configs, gate_log, golden, runs
+from ledgerproof.api.readers import configs, gate_log, golden, manifest, runs
 from ledgerproof.api.readers.files import ReadFile, read_file
 from ledgerproof.api.readers.golden import GoldenSet
+from ledgerproof.api.readers.manifest import Breaks, Documents
 from ledgerproof.api.readers.paths import RUN_ID, check_id
 from ledgerproof.api.readers.status_md import parse_status
 from ledgerproof.api.settings import ApiSettings
@@ -34,6 +35,8 @@ class SandboxStore:
     def __init__(self, settings: ApiSettings) -> None:
         self.settings = settings
         self.repo = settings.repo_root
+        self._breaks: dict[tuple[str, str], Breaks] = {}
+        self._documents: dict[str, Documents] = {}
 
     # ------------------------------------------------------------ repository documents
 
@@ -143,17 +146,43 @@ class SandboxStore:
                 items.append(_item(child.name, "malformed", exc.message))
             else:
                 sources.append(read.source)
-                identity = record.model_dump(exclude={"files"})
                 items.append(
                     RunListItem(
                         run_id=child.name,
                         state="complete",
                         problem=None,
-                        identity=identity,  # type: ignore[arg-type]  # validated below
+                        identity=RunIdentity.model_validate(record.model_dump(exclude={"files"})),
                         is_golden_source=record.dataset_sha256 == golden_sha,
                     )
                 )
         return True, tuple(items), tuple(sources)
+
+    # ------------------------------------------------------------ cached manifests
+
+    def _golden_ids(self, record: RunRecord) -> tuple[dict[str, str], str]:
+        """break_key -> golden_id, only if this run is golden v1's source dataset."""
+        loaded, sources = self.golden()
+        if loaded.source_run.run.dataset_sha256 != record.dataset_sha256:
+            return {}, ""
+        ids = {r.break_key: r.golden_id for r in loaded.records}
+        return ids, sources[0].sha256
+
+    def breaks(self, run_id: str) -> tuple[Breaks, tuple[SourceRef, ...]]:
+        record, record_file = self.run_record(run_id)
+        read = self.run_file(run_id, record, manifest.BREAKS)
+        golden_ids, golden_sha = self._golden_ids(record)
+        key = (read.source.sha256, golden_sha)
+        if key not in self._breaks:
+            self._breaks[key] = manifest.parse_breaks(read.data, golden_ids)
+        return self._breaks[key], (record_file.source, read.source)
+
+    def documents(self, run_id: str) -> tuple[Documents, tuple[SourceRef, ...]]:
+        record, record_file = self.run_record(run_id)
+        read = self.run_file(run_id, record, manifest.DOCUMENTS)
+        key = read.source.sha256
+        if key not in self._documents:
+            self._documents[key] = manifest.parse_documents(read.data)
+        return self._documents[key], (record_file.source, read.source)
 
 
 def _item(run_id: str, state: str, problem: str) -> RunListItem:
