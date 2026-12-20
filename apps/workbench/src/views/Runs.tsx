@@ -537,7 +537,9 @@ function IntegrityTab(props: { runId: string }): JSX.Element {
         >
           {attempt === 0 ? "Run integrity check" : "Run it again"}
         </button>
-        <span className="small muted">Reads every file of the run; takes a few seconds on 100K rows.</span>
+        <span className="small muted">
+          Reads every file of the run. On the 100K-row dataset this took about 2 s with a warm disk cache and about 30 s cold.
+        </span>
       </div>
       {attempt > 0 && <IntegrityResult runId={props.runId} attempt={attempt} />}
     </div>
