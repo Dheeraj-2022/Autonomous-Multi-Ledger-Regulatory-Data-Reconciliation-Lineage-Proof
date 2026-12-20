@@ -1,5 +1,6 @@
 /**
- * Operator workbench. L00 ships only the strict toolchain; the UI is out of scope.
+ * Operator workbench for Layer 00 (foundation and golden sandbox). It reads static
+ * fixture snapshots only; see README.md for what is real and what is not built yet.
  */
 export const WORKBENCH_LAYER = "L00" as const;
 
