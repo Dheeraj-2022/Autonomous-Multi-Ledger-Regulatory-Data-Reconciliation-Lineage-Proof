@@ -36,6 +36,17 @@ def test_api_openapi_cli_writes_the_same_text(repo_root: Path, tmp_path: Path) -
     assert out.read_text("utf-8") == _live(repo_root)
 
 
+def test_api_openapi_documents_the_real_error_envelope(repo_root: Path) -> None:
+    doc = json.loads(_live(repo_root))
+    assert "HTTPValidationError" not in doc["components"]["schemas"]
+    for path, ops in doc["paths"].items():
+        responses = ops["get"]["responses"]
+        assert "422" not in responses, path
+        for status in ("400", "404", "409", "500"):
+            ref = responses[status]["content"]["application/json"]["schema"]["$ref"]
+            assert ref.endswith("/ErrorResponse"), (path, status)
+
+
 def test_api_openapi_only_get(repo_root: Path) -> None:
     doc = json.loads(_live(repo_root))
     for path, ops in doc["paths"].items():

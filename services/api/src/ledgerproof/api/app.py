@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Final
+from typing import Any, Final
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -73,6 +73,23 @@ async def _headers(
     return response
 
 
+def _publish_real_errors(app: FastAPI) -> None:
+    """Drop FastAPI's default 422 from the contract: validation errors are 400 here."""
+    default = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is None:
+            schema = default()
+            for operations in schema["paths"].values():
+                for operation in operations.values():
+                    operation["responses"].pop("422", None)
+            for name in ("HTTPValidationError", "ValidationError"):
+                schema.get("components", {}).get("schemas", {}).pop(name, None)
+        return app.openapi_schema or default()
+
+    app.openapi = openapi  # type: ignore[method-assign]
+
+
 def create_app(settings: ApiSettings) -> FastAPI:
     app = FastAPI(
         title="Ledgerproof L00 inspection API",
@@ -99,4 +116,5 @@ def create_app(settings: ApiSettings) -> FastAPI:
         golden.router,
     ):
         app.include_router(router, prefix=API_PREFIX)
+    _publish_real_errors(app)
     return app
