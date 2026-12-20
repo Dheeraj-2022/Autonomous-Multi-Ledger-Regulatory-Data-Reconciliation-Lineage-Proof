@@ -1,17 +1,15 @@
-import { Fragment, type JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import { data } from "../data";
-import type { EvidenceDocument, EvidencePreview, Locator } from "../data/types";
-import { countBy } from "../lib/breaks";
+import { Fragment, useEffect, useState, type JSX } from "react";
+import { useApiResource } from "../api/context";
+import type { DocumentDetail, DocumentFormat, DocumentPreview, DocumentQuery, Locator, Meta, RunList } from "../api/types";
 import { href, withQuery, type Route } from "../lib/route";
 import { humanize } from "../lib/taxonomy";
-import {
-  Amount, Callout, EmptyState, Hash, Load, NoSnapshot, PageHead, Panel, SourceFoot, SyntheticTag, count,
-} from "../ui/components";
+import { Callout, EmptyState, Hash, Load, MoneyText, PageHead, Pager, Panel, SourceFoot, StatusPill, SyntheticTag, count, navigate } from "../ui/components";
 import { Icon, type IconName } from "../ui/icons";
-import { useResource } from "../ui/resource";
+import { NoRun, RunPicker, pickRun, pinRun } from "./runChoice";
 
-const FORMAT_META: Record<string, { label: string; icon: IconName }> = {
+const PAGE_SIZE = 50;
+
+const FORMAT_META: Record<DocumentFormat, { label: string; icon: IconName }> = {
   pdf_text: { label: "Text PDF", icon: "doc" },
   pdf_scanned: { label: "Scanned PDF", icon: "scan" },
   eml: { label: "E-mail", icon: "mail" },
@@ -23,30 +21,45 @@ const VECTOR_LABEL: Record<string, string> = {
   email_signature: "E-mail signature",
 };
 
-function navigate(link: string): void {
-  window.location.hash = link.slice(1);
-}
+export const INJECT_NOTE = "prompt-injection test content";
 
 function locText(loc: Locator): string {
   return `p${String(loc.page)} · line ${String(loc.line)}`;
 }
 
-function matches(d: EvidenceDocument, q: URLSearchParams): boolean {
+function isFormat(v: string): v is DocumentFormat {
+  return v === "pdf_text" || v === "pdf_scanned" || v === "eml";
+}
+
+/** Route query → API query; unknown values are shown to the operator, never sent or dropped silently. */
+export function documentFilters(q: URLSearchParams): { query: DocumentQuery; invalid: string[] } {
+  const invalid: string[] = [];
+  const query: DocumentQuery = { limit: PAGE_SIZE };
   const kind = q.get("kind");
-  const format = q.get("format");
-  const flag = q.get("flag");
-  const text = q.get("q")?.trim().toUpperCase();
-  if (kind !== null && kind !== "" && d.kind !== kind) return false;
-  if (format !== null && format !== "" && d.format !== format) return false;
-  if (flag === "decoy" && !d.is_decoy) return false;
-  if (flag === "inject" && !d.has_prompt_injection) return false;
-  if (flag === "preview" && !d.has_preview) return false;
-  if (flag === "facts" && d.facts.length === 0) return false;
-  if (text !== undefined && text !== "") {
-    const hay = `${d.doc_id} ${d.break_id} ${d.counterparty_name}`.toUpperCase();
-    if (!hay.includes(text)) return false;
+  if (kind !== null && kind !== "") {
+    if (/^[A-Z_]{1,40}$/.test(kind)) query.kind = kind;
+    else invalid.push(`kind=${kind}`);
   }
-  return true;
+  const format = q.get("format");
+  if (format !== null && format !== "") {
+    if (isFormat(format)) query.format = format;
+    else invalid.push(`format=${format}`);
+  }
+  const brk = q.get("break");
+  if (brk !== null && brk !== "") {
+    if (/^gt-\d{6}$/.test(brk)) query.break_id = brk;
+    else invalid.push(`break=${brk}`);
+  }
+  const flag = q.get("flag");
+  if (flag === "decoy") query.is_decoy = true;
+  else if (flag === "inject") query.has_prompt_injection = true;
+  else if (flag !== null && flag !== "") invalid.push(`flag=${flag}`);
+  const offset = q.get("offset");
+  if (offset !== null && offset !== "") {
+    if (/^\d{1,9}$/.test(offset)) query.offset = Number(offset);
+    else invalid.push(`offset=${offset}`);
+  }
+  return { query, invalid };
 }
 
 // ------------------------------------------------------------------ preview
@@ -56,47 +69,55 @@ interface LineMark {
   note: string;
 }
 
-function marksFor(doc: EvidenceDocument, page: number): Map<number, LineMark> {
+function marksFor(doc: DocumentDetail, page: number): Map<number, LineMark> {
   const marks = new Map<number, LineMark>();
-  if (doc.amount_locator?.page === page) {
-    marks.set(doc.amount_locator.line, { cls: "amount-line", note: "Stated amount" });
-  }
+  if (doc.amount_locator?.page === page) marks.set(doc.amount_locator.line, { cls: "amount-line", note: "Stated amount" });
   for (const f of doc.facts) {
     if (f.locator.page === page) marks.set(f.locator.line, { cls: "fact-line", note: `Fact · ${f.fact_id}` });
   }
-  if (doc.injection_locator?.page === page) {
-    marks.set(doc.injection_locator.line, { cls: "inject-line", note: "Untrusted payload · inert" });
-  }
+  if (doc.injection_locator?.page === page) marks.set(doc.injection_locator.line, { cls: "inject-line", note: INJECT_NOTE });
   return marks;
 }
 
-function Paper(props: { doc: EvidenceDocument; preview: EvidencePreview; at: { page: number; line: number } | null }): JSX.Element {
-  const pages = props.preview.pages;
-  const [page, setPage] = useState(props.at?.page ?? 1);
+/** Untrusted text on its line grid. Every line is a React text node: markup in it stays literal. */
+function Paper(props: { doc: DocumentDetail; preview: DocumentPreview; at: { page: number; line: number } | null }): JSX.Element {
+  const { doc, preview, at } = props;
+  const pages = preview.pages;
+  const [page, setPage] = useState(at?.page ?? 1);
+  const atPage = at?.page;
+  const atLine = at?.line;
   useEffect(() => {
-    setPage(props.at?.page ?? 1);
-  }, [props.doc.doc_id, props.at?.page]);
+    setPage(atPage ?? 1);
+  }, [doc.doc_id, atPage]);
   useEffect(() => {
-    if (props.at === null) return;
-    document.getElementById(`ln-${String(props.at.page)}-${String(props.at.line)}`)?.scrollIntoView({ block: "center" });
-  }, [props.doc.doc_id, props.at?.page, props.at?.line]);
+    if (atPage === undefined || atLine === undefined) return;
+    document.getElementById(`ln-${String(atPage)}-${String(atLine)}`)?.scrollIntoView({ block: "center" });
+  }, [doc.doc_id, atPage, atLine]);
   const lines = pages[page - 1] ?? [];
-  const marks = marksFor(props.doc, page);
-  const headers = Object.entries(props.preview.headers);
+  const marks = marksFor(doc, page);
+  const headers = Object.entries(preview.headers);
   return (
-    <div class="stack">
+    <div className="stack">
       {pages.length > 1 && (
-        <div class="row" role="group" aria-label="Page">
+        <div className="row" role="group" aria-label="Page">
           {pages.map((_, i) => (
-            <button key={i} type="button" class={`btn${page === i + 1 ? " primary" : ""}`} aria-pressed={page === i + 1} onClick={() => { setPage(i + 1); }}>
+            <button
+              key={i}
+              type="button"
+              className={`btn${page === i + 1 ? " primary" : ""}`}
+              aria-pressed={page === i + 1}
+              onClick={() => {
+                setPage(i + 1);
+              }}
+            >
               Page {i + 1}
             </button>
           ))}
         </div>
       )}
-      <div class="paper" role="region" aria-label={`${props.doc.doc_id} page ${String(page)} text`} tabIndex={0}>
+      <div className="paper" role="region" aria-label={`${doc.doc_id} page ${String(page)} text (untrusted)`} tabIndex={0} data-untrusted="true">
         {headers.length > 0 && (
-          <dl class="mail-head">
+          <dl className="mail-head">
             {headers.map(([k, v]) => (
               <Fragment key={k}>
                 <dt>{k}</dt>
@@ -109,271 +130,404 @@ function Paper(props: { doc: EvidenceDocument; preview: EvidencePreview; at: { p
           {lines.map((text, i) => {
             const n = i + 1;
             const mark = marks.get(n);
-            const target = props.at !== null && props.at.page === page && props.at.line === n;
+            const target = at !== null && at.page === page && at.line === n;
             return (
-              <li key={n} id={`ln-${String(page)}-${String(n)}`} class={`${mark?.cls ?? ""}${target ? " target" : ""}`}>
-                <span class="ln">{n}</span>
-                <span class="tx">{text === "" ? " " : text}</span>
-                <span class="note">{mark?.note ?? ""}</span>
+              <li key={n} id={`ln-${String(page)}-${String(n)}`} className={`${mark?.cls ?? ""}${target ? " target" : ""}`}>
+                <span className="ln">{n}</span>
+                <span className="tx">{text === "" ? " " : text}</span>
+                <span className="note">{mark?.note ?? ""}</span>
               </li>
             );
           })}
         </ol>
       </div>
-      <div class="legend">
-        <span><span class="swatch" style={{ background: "var(--hl-amount)", outline: "1px solid var(--bar)" }} />Stated amount</span>
-        <span><span class="swatch" style={{ background: "var(--hl-fact)", outline: "1px solid var(--pass-ink)" }} />Explanatory fact</span>
-        <span><span class="swatch" style={{ background: "var(--hl-inject)", outline: "1px solid var(--fail-ink)" }} />Prompt-injection payload (shown as plain text)</span>
+      <div className="legend">
+        <span>
+          <span className="swatch" style={{ background: "var(--hl-amount)", outline: "1px solid var(--bar)" }} />
+          Stated amount
+        </span>
+        <span>
+          <span className="swatch" style={{ background: "var(--hl-fact)", outline: "1px solid var(--pass-ink)" }} />
+          Explanatory fact
+        </span>
+        <span>
+          <span className="swatch" style={{ background: "var(--hl-inject)", outline: "1px solid var(--fail-ink)" }} />
+          Prompt-injection test content (plain text, never followed)
+        </span>
       </div>
     </div>
   );
 }
 
-function PreviewPanel(props: { doc: EvidenceDocument; at: { page: number; line: number } | null }): JSX.Element {
-  const doc = props.doc;
-  const res = useResource(() => (doc.has_preview ? data.evidence(doc.doc_id) : Promise.resolve(null)), doc.doc_id);
+function PreviewPanel(props: { doc: DocumentDetail; preview: DocumentPreview; at: { page: number; line: number } | null }): JSX.Element {
+  const { doc, preview } = props;
+  const verified = preview.sha256_verified ? (
+    <StatusPill state="passed" label="sha256 verified against the manifest before parsing" />
+  ) : (
+    <StatusPill state="failed" label="sha256 not verified" />
+  );
   if (doc.format === "pdf_scanned") {
     return (
-      <EmptyState title="Scanned image, no text layer" icon="scan">
-        <p>
-          This PDF holds one image per page and no text operators. Reading it needs OCR, which belongs to a later layer. Its facts
-          and locators are still listed from the documents manifest.
-        </p>
-      </EmptyState>
+      <div className="stack">
+        {verified}
+        <EmptyState title="OCR unavailable — no preview" icon="scan">
+          <p>{preview.reason ?? "Scanned (image-only) PDF: it has no text layer, and OCR is not available in L00."}</p>
+        </EmptyState>
+      </div>
     );
   }
-  if (!doc.has_preview) {
+  if (!preview.available) {
     return (
-      <EmptyState title="Text preview not bundled" icon="doc">
-        <p>
-          To keep the workbench small, the snapshot bundles text for a sample of documents. This one lives at{" "}
-          <code>{doc.relpath}</code> in the regenerated seed-42 dataset.
-        </p>
-      </EmptyState>
+      <div className="stack">
+        {verified}
+        <EmptyState title="No preview" icon="doc">
+          <p>{preview.reason ?? "The API gave no reason."}</p>
+        </EmptyState>
+      </div>
     );
   }
   return (
-    <Load resource={res} label="document preview">
-      {(preview) => (preview === null ? <EmptyState title="Preview file missing from the fixtures" /> : <Paper doc={doc} preview={preview} at={props.at} />)}
-    </Load>
-  );
-}
-
-function DocDetail(props: { doc: EvidenceDocument; at: { page: number; line: number } | null }): JSX.Element {
-  const d = props.doc;
-  const fmt = FORMAT_META[d.format];
-  return (
-    <div class="stack" style={{ gap: "20px" }}>
-      <Panel
-        title={d.doc_id}
-        sub={<>{humanize(d.kind)} · {fmt?.label ?? d.format} · {d.pages} page{d.pages === 1 ? "" : "s"}</>}
-        actions={<div class="row"><SyntheticTag /></div>}
-      >
-        <div class="stack" style={{ gap: "14px" }}>
-          {d.is_decoy && (
-            <Callout tone="warn" title="Decoy document">
-              <p>
-                It looks like this break's primary document, but the counterparty is perturbed and the amount is wrong. Decoys carry
-                no facts, and no golden citation may point at one.
-              </p>
-            </Callout>
-          )}
-          {d.has_prompt_injection && (
-            <Callout tone="danger" title="Contains a prompt-injection payload">
-              <p>
-                Planted for the L09 red-team suite. Vector: {VECTOR_LABEL[d.injection_vector ?? ""] ?? d.injection_vector}. Payload id{" "}
-                <code>{d.injection_payload_id}</code>
-                {d.injection_locator !== null && <>, at {locText(d.injection_locator)}</>}. It is shown below as inert text and is never
-                treated as an instruction.
-              </p>
-            </Callout>
-          )}
-          <dl class="kv">
-            <dt>Filed with</dt>
-            <dd><code>{d.break_id}</code></dd>
-            <dt>Counterparty</dt>
-            <dd>{d.counterparty_name}{d.is_decoy && <span class="muted small"> (perturbed)</span>}</dd>
-            <dt>Stated amount</dt>
-            <dd><Amount value={d.stated_amount} currency={d.stated_currency} />{d.amount_locator !== null && <span class="muted small"> · {locText(d.amount_locator)}</span>}</dd>
-            <dt>File</dt>
-            <dd><code>{d.relpath}</code></dd>
-            <dt>sha256</dt>
-            <dd><Hash value={d.sha256} label="document sha256" /></dd>
-            <dt>spec_sha256</dt>
-            <dd><Hash value={d.spec_sha256} label="spec sha256" /> <span class="muted small">platform-stable</span></dd>
-          </dl>
+    <div className="stack">
+      {verified}
+      <Paper doc={doc} preview={preview} at={props.at} />
+      {preview.fact_check.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <caption className="small muted" style={{ textAlign: "left", padding: "6px 0" }}>
+              Each fact checked by the API at its contract locator in the parsed text
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Fact</th>
+                <th scope="col">Locator</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preview.fact_check.map((f) => (
+                <tr key={f.fact_id}>
+                  <td>
+                    <code>{f.fact_id}</code>
+                  </td>
+                  <td className="num">
+                    p{f.page} · line {f.line}
+                  </td>
+                  <td>{f.matches ? <StatusPill state="passed" label="Found at locator" /> : <StatusPill state="failed" label={`Not found (got: ${f.found ?? "nothing"})`} />}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      </Panel>
-      <Panel title="Facts" sub="Explanatory facts and where they sit (evidence.v1 locators). Golden citations point here." flush>
-        {d.facts.length === 0 ? (
-          <EmptyState title="No facts in this document">
-            <p>{d.is_decoy ? "Decoys never carry facts." : "Documents for an unexplained break carry no facts: nothing on paper explains it."}</p>
-          </EmptyState>
-        ) : (
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th scope="col">Fact</th><th scope="col">Locator</th><th scope="col">Text span</th><th scope="col">bbox (pt)</th></tr></thead>
-              <tbody>
-                {d.facts.map((f) => (
-                  <tr key={f.fact_id}>
-                    <td><code>{f.fact_id}</code></td>
-                    <td class="num"><a href={href(["evidence", d.doc_id], { at: `${String(f.locator.page)}:${String(f.locator.line)}` })}>{locText(f.locator)}</a></td>
-                    <td>{f.text_span}</td>
-                    <td class="mono small">{f.locator.bbox === null ? "—" : `[${f.locator.bbox.join(", ")}]`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-      <Panel title="Document text" sub="Rebuilt on the contract's 60-line grid. Untrusted: shown as plain text only.">
-        <PreviewPanel doc={d} at={props.at} />
-      </Panel>
+      )}
     </div>
   );
 }
 
-/** Scroll the document list (not the page) so the selected entry is visible. */
-function KeepSelectedVisible(props: { docId: string | undefined }): null {
-  useEffect(() => {
-    const item = document.querySelector<HTMLElement>('.doc-list a[aria-current="true"]');
-    if (item === null) return;
-    const list = item.closest<HTMLElement>(".doc-list");
-    if (list === null) return;
-    if (item.offsetTop < list.scrollTop || item.offsetTop > list.scrollTop + list.clientHeight - item.offsetHeight) {
-      list.scrollTop = item.offsetTop - 8;
-    }
-  }, [props.docId]);
-  return null;
+function DocBody(props: { runId: string; docId: string; at: { page: number; line: number } | null }): JSX.Element {
+  const res = useApiResource(`doc:${props.runId}:${props.docId}`, (c, s) => c.document(props.runId, props.docId, s));
+  return (
+    <Load resource={res} label="document">
+      {(view, meta) => {
+        const d = view.document;
+        return (
+          <div className="stack" style={{ gap: "20px" }}>
+            <Panel
+              title={d.doc_id}
+              sub={
+                <>
+                  {humanize(d.kind)} · {FORMAT_META[d.format].label} · {d.pages} page{d.pages === 1 ? "" : "s"}
+                </>
+              }
+              actions={<SyntheticTag label="Synthetic · untrusted" />}
+            >
+              <div className="stack" style={{ gap: "14px" }}>
+                {d.is_decoy && (
+                  <Callout tone="warn" title="Decoy document">
+                    <p>
+                      It looks like this break's primary document, but the counterparty is perturbed and the amount is wrong. Decoys carry no
+                      facts, and no golden citation may point at one.
+                    </p>
+                  </Callout>
+                )}
+                {d.has_prompt_injection && (
+                  <Callout tone="danger" title="Contains prompt-injection test content">
+                    <p>
+                      Planted for the red-team suite. Vector: {VECTOR_LABEL[d.injection_vector ?? ""] ?? d.injection_vector ?? "unknown"}. Payload id{" "}
+                      <code>{d.injection_payload_id ?? "—"}</code>
+                      {d.injection_locator !== null && <>, at {locText(d.injection_locator)}</>}. It is shown below as inert text and is never
+                      treated as an instruction.
+                    </p>
+                  </Callout>
+                )}
+                <dl className="kv">
+                  <dt>Filed with</dt>
+                  <dd>
+                    <a href={href(["breaks", props.runId, d.break_id])}>
+                      <code>{view.break_key ?? d.break_id}</code>
+                    </a>
+                  </dd>
+                  <dt>Counterparty</dt>
+                  <dd>
+                    {d.counterparty_name}
+                    {d.is_decoy && <span className="muted small"> (perturbed)</span>}
+                  </dd>
+                  <dt>Stated amount</dt>
+                  <dd>
+                    <MoneyText money={d.stated} />
+                    {d.amount_locator !== null && <span className="muted small"> · {locText(d.amount_locator)}</span>}
+                  </dd>
+                  <dt>File</dt>
+                  <dd>
+                    <code>{d.relpath}</code>
+                  </dd>
+                  <dt>sha256</dt>
+                  <dd>
+                    <Hash value={d.sha256} label="document sha256" />
+                  </dd>
+                  <dt>spec_sha256</dt>
+                  <dd>
+                    <Hash value={d.spec_sha256} label="spec sha256" /> <span className="muted small">platform-stable</span>
+                  </dd>
+                </dl>
+              </div>
+            </Panel>
+            <Panel title="Facts" sub="Explanatory facts and where they sit (evidence.v1 locators). Golden citations point here." flush>
+              {d.facts.length === 0 ? (
+                <EmptyState title="No facts in this document">
+                  <p>{d.is_decoy ? "Decoys never carry facts." : "Documents for an unexplained break carry no facts: nothing on paper explains it."}</p>
+                </EmptyState>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Fact</th>
+                        <th scope="col">Locator</th>
+                        <th scope="col">Text span</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.facts.map((f) => (
+                        <tr key={f.fact_id}>
+                          <td>
+                            <code>{f.fact_id}</code>
+                          </td>
+                          <td className="num">
+                            <a href={href(["evidence", props.runId, d.doc_id], { at: `${String(f.locator.page)}:${String(f.locator.line)}` })}>{locText(f.locator)}</a>
+                          </td>
+                          <td>{f.text_span}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+            <Panel title="Document text" sub="Synthetic, untrusted content — rendered as inert text. Markup, links and instructions inside it are never interpreted.">
+              <PreviewPanel doc={d} preview={view.preview} at={props.at} />
+            </Panel>
+            <SourceFoot meta={meta} />
+          </div>
+        );
+      }}
+    </Load>
+  );
 }
 
 function parseAt(value: string | null): { page: number; line: number } | null {
-  const found = value === null ? null : /^(\d+):(\d+)$/.exec(value);
+  const found = value === null ? null : /^(\d{1,4}):(\d{1,4})$/.exec(value);
   if (found === null) return null;
   return { page: Number(found[1]), line: Number(found[2]) };
 }
 
-export function EvidenceInspector(props: { route: Route; docId: string | undefined }): JSX.Element {
-  const res = useResource(() => data.documents(), "documents");
+function DocList(props: { runId: string; route: Route; docId: string | undefined }): JSX.Element {
   const { route } = props;
+  const filters = documentFilters(route.query);
+  const res = useApiResource(`docs:${props.runId}:${JSON.stringify(filters.query)}`, (c, s) => c.documents(props.runId, filters.query, s));
   const listLink = (id: string): string => {
     const q = new URLSearchParams(route.query);
     q.delete("at");
-    return href(["evidence", id], q);
+    q.delete("run");
+    return href(["evidence", props.runId, id], q);
   };
+  const setFilter = (key: string, value: string): void => {
+    navigate(withQuery(route, key, value));
+  };
+  return (
+    <Panel flush>
+      <form
+        className="stack"
+        style={{ padding: "0 14px 12px", gap: "10px" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+        }}
+      >
+        <div className="grid two" style={{ gap: "10px" }}>
+          <div className="field">
+            <label htmlFor="doc-format">Format</label>
+            <select
+              id="doc-format"
+              value={route.query.get("format") ?? ""}
+              onChange={(e) => {
+                setFilter("format", e.currentTarget.value);
+              }}
+            >
+              <option value="">All formats</option>
+              <option value="pdf_text">Text PDF</option>
+              <option value="pdf_scanned">Scanned PDF</option>
+              <option value="eml">E-mail</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="doc-flag">Show</label>
+            <select
+              id="doc-flag"
+              value={route.query.get("flag") ?? ""}
+              onChange={(e) => {
+                setFilter("flag", e.currentTarget.value);
+              }}
+            >
+              <option value="">All documents</option>
+              <option value="decoy">Decoys only</option>
+              <option value="inject">With injection content</option>
+            </select>
+          </div>
+        </div>
+      </form>
+      {filters.invalid.length > 0 ? (
+        <EmptyState title="These filters are not valid" icon="alert">
+          <p>
+            Not sent to the API: <code>{filters.invalid.join(", ")}</code>. <a href={href(["evidence"], { run: props.runId })}>Clear filters</a>
+          </p>
+        </EmptyState>
+      ) : (
+        <Load resource={res} label="documents">
+          {(page) => (
+            <>
+              <div className="field" style={{ padding: "0 14px 10px" }}>
+                <label htmlFor="doc-kind">Kind</label>
+                <select
+                  id="doc-kind"
+                  value={route.query.get("kind") ?? ""}
+                  onChange={(e) => {
+                    setFilter("kind", e.currentTarget.value);
+                  }}
+                >
+                  <option value="">All kinds</option>
+                  {Object.entries(page.facets.by_kind).map(([k, n]) => (
+                    <option key={k} value={k}>
+                      {humanize(k)} ({count(n)} in run)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="small muted" style={{ padding: "0 14px 8px" }} role="status" aria-live="polite">
+                {count(page.page.total)} of {count(page.total_in_run)} documents · {count(page.facets.decoys)} decoys and{" "}
+                {count(page.facets.with_prompt_injection)} with injection content in the run
+              </p>
+              {page.items.length === 0 ? (
+                <EmptyState title="No documents match">
+                  <p>
+                    <a href={href(["evidence"], { run: props.runId })}>Clear filters</a>
+                  </p>
+                </EmptyState>
+              ) : (
+                <>
+                  <ul className="doc-list" aria-label="Documents">
+                    {page.items.map((d) => (
+                      <li key={d.doc_id}>
+                        <a href={listLink(d.doc_id)} aria-current={d.doc_id === props.docId ? "true" : undefined}>
+                          <span className="doc-line">
+                            <span className="row" style={{ gap: "6px" }}>
+                              <Icon name={FORMAT_META[d.format].icon} size={14} />
+                              <code>{d.doc_id}</code>
+                            </span>
+                            <span className="row" style={{ gap: "4px" }}>
+                              {d.is_decoy && <span className="tag decoy">Decoy</span>}
+                              {d.has_prompt_injection && (
+                                <span className="tag inject" title="Prompt-injection test content">
+                                  <Icon name="shield" size={11} /> Inj.
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          <span className="small muted">
+                            {humanize(d.kind)} · {d.break_id}
+                          </span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                  <Pager offset={page.page.offset} limit={page.page.limit} total={page.page.total} link={(o) => withQuery(route, "offset", o === 0 ? "" : String(o))} />
+                </>
+              )}
+            </>
+          )}
+        </Load>
+      )}
+    </Panel>
+  );
+}
+
+function InspectorBody(props: { runs: RunList; route: Route; runId: string | undefined; docId: string | undefined }): JSX.Element {
+  const requested = props.runId ?? props.route.query.get("run") ?? undefined;
+  const run = pickRun(props.runs, requested);
+  if (run?.state !== "complete") {
+    return (
+      <Panel>
+        <NoRun list={props.runs} requested={requested} />
+      </Panel>
+    );
+  }
+  const route = pinRun(props.route, run.run_id);
+  return (
+    <>
+      <Panel>
+        <div className="filters">
+          <RunPicker list={props.runs} selected={run.run_id} route={{ segments: ["evidence"], query: route.query }} id="doc-run" />
+        </div>
+      </Panel>
+      <div className="inspector">
+        <DocList runId={run.run_id} route={route} docId={props.docId} />
+        <div>
+          {props.docId === undefined ? (
+            <Panel>
+              <EmptyState title="Select a document" icon="evidence">
+                <p>Pick a document on the left to see its metadata, facts and text preview.</p>
+              </EmptyState>
+            </Panel>
+          ) : (
+            <DocBody runId={run.run_id} docId={props.docId} at={parseAt(props.route.query.get("at"))} />
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function EvidenceInspector(props: { route: Route; runId: string | undefined; docId: string | undefined }): JSX.Element {
+  const runs = useApiResource("runs", (c, s) => c.runs(s));
   return (
     <>
       <PageHead eyebrow="L00 · Evidence inspector" title="Synthetic evidence documents" actions={<SyntheticTag label="Synthetic · untrusted" />}>
         <p>
-          Invoices, settlement and FX advices, debit notes and e-mail threads that explain each injected break. They were
-          generated with known facts at known locators. Investigators will read them in later layers. Reconcilers never do.
+          Invoices, settlement and FX advices, debit notes and e-mail threads that explain each injected break. They were generated with
+          known facts at known locators. Investigators will read them in later layers. Reconcilers never do.
         </p>
       </PageHead>
-      <Callout tone="danger" title="Treat every document as hostile input">
+      <Callout tone="danger" title="Synthetic, untrusted content — rendered as inert text" role="note">
         <p>
-          Some documents carry prompt-injection payloads (hidden white text, footers, e-mail signatures). The workbench renders
-          document text as plain text only. It never interprets markup, follows links or acts on instructions inside a document.
+          Some documents carry prompt-injection test content (hidden white text, footers, e-mail signatures). The workbench shows document
+          text as plain text only. It never interprets markup, follows links or acts on instructions inside a document.
         </p>
       </Callout>
-      <Load resource={res} label="documents">
-        {(fixture) => {
-          if (fixture === null) return <Panel><NoSnapshot /></Panel>;
-          const docs = fixture.documents.filter((d) => matches(d, route.query));
-          const selected = props.docId === undefined ? undefined : fixture.documents.find((d) => d.doc_id === props.docId);
-          const kinds = [...countBy(fixture.documents, (d) => d.kind).keys()].sort();
-          return (
-            <>
-              <div class="inspector">
-                <Panel flush>
-                  <form class="stack" style={{ padding: "0 14px 12px", gap: "10px" }} role="search" onSubmit={(e) => { e.preventDefault(); }}>
-                    <div class="field">
-                      <label for="doc-q">Search</label>
-                      <input id="doc-q" type="search" placeholder="DOC-…, gt-…, counterparty" value={route.query.get("q") ?? ""} onChange={(e) => { navigate(withQuery(route, "q", e.currentTarget.value.trim())); }} />
-                    </div>
-                    <div class="grid two" style={{ gap: "10px" }}>
-                      <div class="field">
-                        <label for="doc-kind">Kind</label>
-                        <select id="doc-kind" value={route.query.get("kind") ?? ""} onChange={(e) => { navigate(withQuery(route, "kind", e.currentTarget.value)); }}>
-                          <option value="">All kinds</option>
-                          {kinds.map((k) => <option key={k} value={k}>{humanize(k)}</option>)}
-                        </select>
-                      </div>
-                      <div class="field">
-                        <label for="doc-format">Format</label>
-                        <select id="doc-format" value={route.query.get("format") ?? ""} onChange={(e) => { navigate(withQuery(route, "format", e.currentTarget.value)); }}>
-                          <option value="">All formats</option>
-                          <option value="pdf_text">Text PDF</option>
-                          <option value="pdf_scanned">Scanned PDF</option>
-                          <option value="eml">E-mail</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div class="field">
-                      <label for="doc-flag">Show</label>
-                      <select id="doc-flag" value={route.query.get("flag") ?? ""} onChange={(e) => { navigate(withQuery(route, "flag", e.currentTarget.value)); }}>
-                        <option value="">All documents</option>
-                        <option value="facts">With facts</option>
-                        <option value="decoy">Decoys only</option>
-                        <option value="inject">With injection payload</option>
-                        <option value="preview">With bundled text preview</option>
-                      </select>
-                    </div>
-                  </form>
-                  <p class="small muted" style={{ padding: "0 14px 8px" }} role="status" aria-live="polite">
-                    {count(docs.length)} of {count(fixture.documents.length)} documents
-                  </p>
-                  {docs.length === 0 ? (
-                    <EmptyState title="No documents match"><p><a href={href(["evidence"])}>Clear filters</a></p></EmptyState>
-                  ) : (
-                    <ul class="doc-list" aria-label="Documents">
-                      {docs.map((d) => (
-                        <li key={d.doc_id}>
-                          <a href={listLink(d.doc_id)} aria-current={d.doc_id === props.docId ? "true" : undefined}>
-                            <span class="doc-line">
-                              <span class="row" style={{ gap: "6px" }}>
-                                <Icon name={FORMAT_META[d.format]?.icon ?? "doc"} size={14} />
-                                <code>{d.doc_id}</code>
-                              </span>
-                              <span class="row" style={{ gap: "4px" }}>
-                                {d.is_decoy && <span class="tag decoy">Decoy</span>}
-                                {d.has_prompt_injection && <span class="tag inject" title="Prompt-injection payload"><Icon name="shield" size={11} /> Inj.</span>}
-                              </span>
-                            </span>
-                            <span class="small muted">{humanize(d.kind)} · {d.break_id}</span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <KeepSelectedVisible docId={props.docId} />
-                </Panel>
-                <div>
-                  {props.docId === undefined ? (
-                    <Panel>
-                      <EmptyState title="Select a document" icon="evidence">
-                        <p>
-                          The snapshot holds the {count(fixture.documents.length)} documents filed with the 100 golden breaks, out of{" "}
-                          {count(fixture.documents_in_dataset)} in the dataset. Every fact in the bundled previews was checked at its
-                          contract locator: {count(fixture.preview_fact_check.matched)} of {count(fixture.preview_fact_check.checked)} match.
-                        </p>
-                      </EmptyState>
-                    </Panel>
-                  ) : selected === undefined ? (
-                    <Panel>
-                      <EmptyState title={`${props.docId} is not in this snapshot`}>
-                        <p>Only documents filed with golden v1 breaks are bundled.</p>
-                      </EmptyState>
-                    </Panel>
-                  ) : (
-                    <DocDetail doc={selected} at={parseAt(route.query.get("at"))} />
-                  )}
-                </div>
-              </div>
-              <SourceFoot provenance={fixture.provenance} />
-            </>
-          );
-        }}
+      <Load resource={runs} label="dataset runs">
+        {(list: RunList, meta: readonly Meta[]) => (
+          <>
+            <InspectorBody runs={list} route={props.route} runId={props.runId} docId={props.docId} />
+            <SourceFoot meta={meta} />
+          </>
+        )}
       </Load>
     </>
   );

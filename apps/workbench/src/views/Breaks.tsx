@@ -1,65 +1,308 @@
-import type { JSX } from "preact";
-import { data } from "../data";
-import type { CappedList, EvidenceDocument, ManifestBreak } from "../data/types";
-import { countBy, filterFromQuery, matchesBreak, paginate, sortBreaks, type BreakFilter, type BreakSort } from "../lib/breaks";
+import { useState, type JSX } from "react";
+import { useApiResource } from "../api/context";
+import type { BreakDetail, BreakPage, BreakQuery, BreakSubtype, Finding, KeyKind, Meta, Money, RunList } from "../api/types";
 import { href, withQuery, type Route } from "../lib/route";
 import { CATEGORIES, CATEGORY_PRECEDENCE, SUBTYPES, humanize, isCategory, subtypeInfo, subtypesOf } from "../lib/taxonomy";
-import {
-  Amount, Callout, CategoryTag, EmptyState, Hash, Load, NoSnapshot, PageHead, Panel, SourceFoot, SyntheticTag, count,
-} from "../ui/components";
+import { Callout, CategoryTag, EmptyState, Hash, Load, MoneyText, PageHead, Pager, Panel, SourceFoot, SyntheticTag, count, navigate } from "../ui/components";
 import { Icon } from "../ui/icons";
-import { all, useResource } from "../ui/resource";
+import { NoRun, RunPicker, pickRun, pinRun } from "./runChoice";
 
-const PAGE_SIZE = 50;
+export const PAGE_SIZE = 50;
 
-function navigate(link: string): void {
-  window.location.hash = link.slice(1);
-}
-
-function ManifestNotice(): JSX.Element {
+/** R7: a permanent banner on every break screen. The API's own label semantics are quoted when present. */
+export function GroundTruthBanner(props: { meta?: readonly Meta[] }): JSX.Element {
+  const semantics = props.meta?.find((m) => m.label_semantics !== undefined && m.label_semantics !== null)?.label_semantics;
   return (
-    <Callout tone="warn" title="Manifest-labelled ground truth, not detected breaks">
+    <Callout tone="warn" title="Generator ground truth — not a detected break" role="note">
       <p>
-        These rows are what the generator injected (<code>manifest/breaks.parquet</code>). They are evaluation truth. No
-        reconciler produced them, and reconcilers never read them. The independent oracle found exactly this set from the
-        ledgers alone: 500 of 500, with 0 missing, 0 extra and 0 mismatched (STATUS.md, gate step 4).
+        Manifest labels are synthetic test labels: what <code>lp-chaos</code> injected (<code>manifest/breaks.parquet</code>). No reconciler
+        produced them, and reconcilers never read them. {semantics ?? ""}
       </p>
     </Callout>
   );
 }
 
-function Delta(props: { b: { delta_amount: string | null; delta_currency: string | null; delta_days: number | null } }): JSX.Element {
-  const { delta_amount: amount, delta_currency: ccy, delta_days: days } = props.b;
-  if (amount !== null) return <Amount value={amount} currency={ccy} signed />;
-  if (days !== null) return <span class="num">+{days} business day{days === 1 ? "" : "s"}</span>;
-  return <span class="muted">—</span>;
-}
-
-function Footprint(props: { b: ManifestBreak }): JSX.Element {
-  const part = (label: string, list: CappedList): JSX.Element => (
-    <span title={`${label}: ${String(list.total)}`}>
-      {label} <span class="num">{list.total}</span>
-    </span>
-  );
-  return (
-    <span class="row small" style={{ gap: "10px", flexWrap: "nowrap" }}>
-      {part("G", props.b.gateway_txn_ids)}
-      {part("B", props.b.bank_line_refs)}
-      {part("GL", props.b.gl_line_refs)}
-    </span>
-  );
+function Delta(props: { delta: Money | null; days: number | null }): JSX.Element {
+  if (props.delta !== null) return <MoneyText money={props.delta} signed />;
+  if (props.days !== null) {
+    return (
+      <span className="num">
+        +{props.days} business day{props.days === 1 ? "" : "s"}
+      </span>
+    );
+  }
+  return <span className="muted">—</span>;
 }
 
 // ------------------------------------------------------------------ explorer
 
-export function BreakExplorer(props: { route: Route }): JSX.Element {
-  const res = useResource(() => data.breaks(), "breaks");
-  const { route } = props;
-  const filter = filterFromQuery(route.query);
-  const sortParam = route.query.get("sort");
-  const sort: BreakSort = sortParam === "date" || sortParam === "delta" ? sortParam : "key";
-  const page = Number.parseInt(route.query.get("page") ?? "1", 10) || 1;
+interface Filters {
+  query: BreakQuery;
+  invalid: string[];
+}
 
+const SUBTYPE_IDS = new Set<string>(SUBTYPES.map((s) => s.id));
+
+/** Route query → API query. Unknown values are reported to the operator, never silently dropped or sent. */
+export function filtersFromRoute(q: URLSearchParams): Filters {
+  const invalid: string[] = [];
+  const query: BreakQuery = { limit: PAGE_SIZE };
+  const category = q.get("category");
+  if (category !== null && category !== "") {
+    if (isCategory(category)) query.category = category;
+    else invalid.push(`category=${category}`);
+  }
+  const subtype = q.get("subtype");
+  if (subtype !== null && subtype !== "") {
+    if (SUBTYPE_IDS.has(subtype)) query.subtype = subtype as BreakSubtype;
+    else invalid.push(`subtype=${subtype}`);
+  }
+  const kind = q.get("kind");
+  if (kind !== null && kind !== "") {
+    if (kind === "TXN" || kind === "BATCH") query.key_kind = kind satisfies KeyKind;
+    else invalid.push(`kind=${kind}`);
+  }
+  const golden = q.get("golden");
+  if (golden === "1") query.in_golden = true;
+  else if (golden === "0") query.in_golden = false;
+  else if (golden !== null && golden !== "") invalid.push(`golden=${golden}`);
+  const text = q.get("q")?.trim();
+  if (text !== undefined && text !== "") {
+    if (text.length <= 64) query.q = text;
+    else invalid.push("q longer than 64 characters");
+  }
+  const offset = q.get("offset");
+  if (offset !== null && offset !== "") {
+    if (/^\d{1,9}$/.test(offset)) query.offset = Number(offset);
+    else invalid.push(`offset=${offset}`);
+  }
+  return { query, invalid };
+}
+
+function BreakTable(props: { page: BreakPage; route: Route }): JSX.Element {
+  const p = props.page;
+  if (p.items.length === 0) {
+    return (
+      <EmptyState title="No breaks match these filters">
+        <p>
+          <a href={href(["breaks"], { run: p.run_id })}>Clear all filters</a>
+        </p>
+      </EmptyState>
+    );
+  }
+  return (
+    <>
+      <div className="table-wrap">
+        <table>
+          <caption className="visually-hidden">Injected breaks, {count(p.page.total)} matching</caption>
+          <thead>
+            <tr>
+              <th scope="col">Break key</th>
+              <th scope="col">Category</th>
+              <th scope="col">Sub-type</th>
+              <th scope="col">Valid date</th>
+              <th scope="col" className="right">
+                Delta
+              </th>
+              <th scope="col" className="right">
+                Exposure
+              </th>
+              <th scope="col">Refs (G · B · GL)</th>
+              <th scope="col">Golden</th>
+            </tr>
+          </thead>
+          <tbody>
+            {p.items.map((b) => (
+              <tr key={b.break_id}>
+                <td className="mono">
+                  <a href={href(["breaks", p.run_id, b.break_id])}>
+                    <code>{b.break_key}</code>
+                  </a>
+                </td>
+                <td>
+                  <CategoryTag category={b.category} />
+                </td>
+                <td>
+                  <code>{b.subtype}</code>
+                </td>
+                <td className="num">{b.valid_date}</td>
+                <td className="right">
+                  <Delta delta={b.delta} days={b.delta_days} />
+                </td>
+                <td className="right">
+                  <MoneyText money={b.exposure} />
+                </td>
+                <td className="num small">
+                  {b.ref_counts.gateway} · {b.ref_counts.bank} · {b.ref_counts.gl}
+                </td>
+                <td>
+                  {b.golden_id === null ? (
+                    <span className="muted">—</span>
+                  ) : (
+                    <a href={href(["golden", b.golden_id])}>
+                      <code>{b.golden_id}</code>
+                    </a>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pager offset={p.page.offset} limit={p.page.limit} total={p.page.total} link={(o) => withQuery(props.route, "offset", o === 0 ? "" : String(o))} />
+    </>
+  );
+}
+
+function SearchBox(props: { route: Route }): JSX.Element {
+  const current = props.route.query.get("q") ?? "";
+  const [text, setText] = useState(current);
+  return (
+    <form
+      role="search"
+      className="field"
+      onSubmit={(e) => {
+        e.preventDefault();
+        navigate(withQuery(props.route, "q", text.trim()));
+      }}
+    >
+      <label htmlFor="q">Search keys and refs</label>
+      <input
+        id="q"
+        type="search"
+        maxLength={64}
+        placeholder="SB00000027, GTX…, JE…, BRA…, DOC-…"
+        value={text}
+        onChange={(e) => {
+          setText(e.currentTarget.value);
+        }}
+        aria-describedby="q-hint"
+      />
+      <span className="hint" id="q-hint">
+        Press Enter. Matched by the API against keys, batches and references.
+      </span>
+    </form>
+  );
+}
+
+function ExplorerBody(props: { runs: RunList; route: Route }): JSX.Element {
+  const { route } = props;
+  const requested = route.query.get("run") ?? undefined;
+  const run = pickRun(props.runs, requested);
+  const filters = filtersFromRoute(route.query);
+  const key = JSON.stringify([run?.run_id, filters.query]);
+  const res = useApiResource(`breaks:${key}`, (c, s) =>
+    run === undefined || filters.invalid.length > 0 ? Promise.reject(new Error("unreachable: guarded below")) : c.breaks(run.run_id, filters.query, s),
+  );
+  if (run?.state !== "complete") {
+    return (
+      <Panel>
+        <NoRun list={props.runs} requested={requested} />
+      </Panel>
+    );
+  }
+  const q = filters.query;
+  const subtypeChoices = q.category === undefined || q.category === null ? SUBTYPES : subtypesOf(q.category);
+  const linkRoute = pinRun(route, run.run_id);
+  return (
+    <>
+      <Panel>
+        <div className="stack" style={{ gap: "14px" }}>
+          <div className="filters">
+            <RunPicker list={props.runs} selected={run.run_id} route={linkRoute} id="break-run" />
+            <SearchBox key={route.query.get("q") ?? ""} route={linkRoute} />
+            <div className="field">
+              <label htmlFor="subtype">Sub-type</label>
+              <select
+                id="subtype"
+                value={q.subtype ?? ""}
+                onChange={(e) => {
+                  navigate(withQuery(linkRoute, "subtype", e.currentTarget.value));
+                }}
+              >
+                <option value="">All sub-types</option>
+                {CATEGORIES.filter((c) => subtypeChoices.some((s) => s.category === c)).map((c) => (
+                  <optgroup key={c} label={humanize(c)}>
+                    {subtypesOf(c).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="kind">Key kind</label>
+              <select
+                id="kind"
+                value={q.key_kind ?? ""}
+                onChange={(e) => {
+                  navigate(withQuery(linkRoute, "kind", e.currentTarget.value));
+                }}
+              >
+                <option value="">TXN and BATCH</option>
+                <option value="TXN">TXN (one transaction)</option>
+                <option value="BATCH">BATCH (one settlement)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="golden">Golden v1</label>
+              <select
+                id="golden"
+                value={q.in_golden === true ? "1" : q.in_golden === false ? "0" : ""}
+                onChange={(e) => {
+                  navigate(withQuery(linkRoute, "golden", e.currentTarget.value));
+                }}
+              >
+                <option value="">In golden or not</option>
+                <option value="1">In golden v1</option>
+                <option value="0">Not in golden v1</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </Panel>
+      {filters.invalid.length > 0 ? (
+        <Panel>
+          <EmptyState title="These filters are not valid" icon="alert">
+            <p>
+              Not sent to the API: <code>{filters.invalid.join(", ")}</code>.{" "}
+              <a href={href(["breaks"], { run: run.run_id })}>Clear all filters</a>
+            </p>
+          </EmptyState>
+        </Panel>
+      ) : (
+        <Load resource={res} label="breaks">
+          {(page, meta) => (
+            <>
+              <div className="chips" role="group" aria-label="Category (counts are for the whole run)">
+                <a className="chip" href={withQuery(linkRoute, "category", undefined)} aria-current={q.category === undefined ? "true" : undefined}>
+                  All categories <span className="count">{count(page.total_in_run)}</span>
+                </a>
+                {CATEGORIES.map((c) => (
+                  <a key={c} className="chip" href={withQuery(linkRoute, "category", c)} aria-current={q.category === c ? "true" : undefined}>
+                    {humanize(c)} <span className="count">{count(page.facets.by_category[c] ?? 0)}</span>
+                  </a>
+                ))}
+              </div>
+              <Panel flush>
+                <p className="visually-hidden" role="status" aria-live="polite">
+                  {count(page.page.total)} breaks match
+                </p>
+                <BreakTable page={page} route={linkRoute} />
+              </Panel>
+              <SourceFoot meta={meta} />
+            </>
+          )}
+        </Load>
+      )}
+    </>
+  );
+}
+
+export function BreakExplorer(props: { route: Route }): JSX.Element {
+  const runs = useApiResource("runs", (c, s) => c.runs(s));
   return (
     <>
       <PageHead eyebrow="L00 · Break explorer" title="Injected breaks" actions={<SyntheticTag label="Synthetic ground truth" />}>
@@ -68,135 +311,9 @@ export function BreakExplorer(props: { route: Route }): JSX.Element {
           transaction (<code>TXN:</code>) or one settlement batch (<code>BATCH:</code>), as defined in ADR-0002.
         </p>
       </PageHead>
-      <ManifestNotice />
-      <Load resource={res} label="breaks">
-        {(fixture) => {
-          if (fixture === null) return <Panel><NoSnapshot /></Panel>;
-          const anyCategory: BreakFilter = { ...filter };
-          delete anyCategory.category;
-          const base = fixture.breaks.filter((b) => matchesBreak(b, anyCategory));
-          const byCategory = countBy(base, (b) => b.category);
-          const rows = sortBreaks(fixture.breaks.filter((b) => matchesBreak(b, filter)), sort);
-          const paged = paginate(rows, page, PAGE_SIZE);
-          const subtypeChoices = filter.category !== undefined && isCategory(filter.category) ? subtypesOf(filter.category) : SUBTYPES;
-          const anyFilter = Object.keys(filter).length > 0;
-          return (
-            <>
-              <Panel>
-                <div class="stack" style={{ gap: "14px" }}>
-                  <div class="chips" role="group" aria-label="Category">
-                    <a class="chip" href={withQuery(route, "category", undefined)} aria-current={filter.category === undefined ? "true" : undefined}>
-                      All categories <span class="count">{count(base.length)}</span>
-                    </a>
-                    {CATEGORIES.map((c) => (
-                      <a key={c} class="chip" href={withQuery(route, "category", c)} aria-current={filter.category === c ? "true" : undefined}>
-                        {humanize(c)} <span class="count">{count(byCategory.get(c) ?? 0)}</span>
-                      </a>
-                    ))}
-                  </div>
-                  <form class="filters" role="search" onSubmit={(e) => { e.preventDefault(); }}>
-                    <div class="field">
-                      <label for="q">Search references</label>
-                      <input
-                        id="q"
-                        type="search"
-                        placeholder="SB00000027, GTX…, JE…:2, BRA…, DOC-…"
-                        value={filter.q ?? ""}
-                        onChange={(e) => { navigate(withQuery(route, "q", e.currentTarget.value.trim())); }}
-                        aria-describedby="q-hint"
-                      />
-                      <span class="hint" id="q-hint">Press Enter. Matches keys, batches and the first {fixture.list_cap} refs per ledger.</span>
-                    </div>
-                    <div class="field">
-                      <label for="subtype">Sub-type</label>
-                      <select id="subtype" value={filter.subtype ?? ""} onChange={(e) => { navigate(withQuery(route, "subtype", e.currentTarget.value)); }}>
-                        <option value="">All sub-types</option>
-                        {CATEGORIES.filter((c) => subtypeChoices.some((s) => s.category === c)).map((c) => (
-                          <optgroup key={c} label={humanize(c)}>
-                            {subtypesOf(c).map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
-                          </optgroup>
-                        ))}
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="kind">Key kind</label>
-                      <select id="kind" value={filter.kind ?? ""} onChange={(e) => { navigate(withQuery(route, "kind", e.currentTarget.value)); }}>
-                        <option value="">TXN and BATCH</option>
-                        <option value="TXN">TXN (one transaction)</option>
-                        <option value="BATCH">BATCH (one settlement)</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="sort">Sort by</label>
-                      <select id="sort" value={sort} onChange={(e) => { navigate(withQuery(route, "sort", e.currentTarget.value === "key" ? "" : e.currentTarget.value)); }}>
-                        <option value="key">Break key</option>
-                        <option value="date">Valid date</option>
-                        <option value="delta">Largest |delta| (exact)</option>
-                      </select>
-                    </div>
-                    <label class="check" style={{ paddingBottom: "7px" }}>
-                      <input type="checkbox" checked={filter.golden === true} onChange={(e) => { navigate(withQuery(route, "golden", e.currentTarget.checked ? "1" : "")); }} />
-                      In golden v1
-                    </label>
-                  </form>
-                </div>
-              </Panel>
-              <Panel flush>
-                <p class="visually-hidden" role="status" aria-live="polite">{count(rows.length)} breaks match</p>
-                {rows.length === 0 ? (
-                  <EmptyState title="No breaks match these filters">
-                    <p><a href={href(["breaks"])}>Clear all filters</a></p>
-                  </EmptyState>
-                ) : (
-                  <>
-                    <div class="table-wrap">
-                      <table>
-                        <caption class="visually-hidden">Injected breaks, {count(rows.length)} matching</caption>
-                        <thead>
-                          <tr>
-                            <th scope="col">Break key</th>
-                            <th scope="col">Category</th>
-                            <th scope="col">Sub-type</th>
-                            <th scope="col">Valid date</th>
-                            <th scope="col" class="right">Delta</th>
-                            <th scope="col">Footprint</th>
-                            <th scope="col">Golden</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {paged.items.map((b) => (
-                            <tr key={b.break_key}>
-                              <td class="mono"><a href={href(["breaks", b.break_key])}><code>{b.break_key}</code></a></td>
-                              <td><CategoryTag category={b.category} /></td>
-                              <td><code>{b.subtype}</code></td>
-                              <td class="num">{b.valid_date}</td>
-                              <td class="right"><Delta b={b} /></td>
-                              <td><Footprint b={b} /></td>
-                              <td>{b.golden_id === null ? <span class="muted">—</span> : <a href={href(["golden", b.golden_id])}><code>{b.golden_id.replace("golden-v1-", "#")}</code></a>}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div class="table-foot">
-                      <span>
-                        {count((paged.page - 1) * PAGE_SIZE + 1)}–{count(Math.min(paged.page * PAGE_SIZE, rows.length))} of {count(rows.length)}
-                        {anyFilter && <> · <a href={href(["breaks"])}>clear filters</a></>}
-                        {" · "}Footprint = gateway (G), bank (B) and GL refs
-                      </span>
-                      <nav class="row" aria-label="Pagination">
-                        {paged.page > 1 ? <a class="btn" href={withQuery(route, "page", String(paged.page - 1))}>Previous</a> : <button type="button" class="btn" disabled>Previous</button>}
-                        <span class="num">Page {paged.page} of {paged.pages}</span>
-                        {paged.page < paged.pages ? <a class="btn" href={withQuery(route, "page", String(paged.page + 1))}>Next</a> : <button type="button" class="btn" disabled>Next</button>}
-                      </nav>
-                    </div>
-                  </>
-                )}
-              </Panel>
-              <SourceFoot provenance={fixture.provenance} />
-            </>
-          );
-        }}
+      <GroundTruthBanner />
+      <Load resource={runs} label="dataset runs">
+        {(list) => <ExplorerBody runs={list} route={props.route} />}
       </Load>
     </>
   );
@@ -204,21 +321,29 @@ export function BreakExplorer(props: { route: Route }): JSX.Element {
 
 // ------------------------------------------------------------------ detail
 
-function Lane(props: { title: string; sub: string; list: CappedList; emptyNote: string; cap: number }): JSX.Element {
-  const empty = props.list.total === 0;
+function Lane(props: { title: string; sub: string; refs: readonly string[]; total: number; emptyNote: string }): JSX.Element {
+  const empty = props.total === 0;
   return (
-    <div class={`lane${empty ? " empty" : ""}`}>
-      <div class="lane-head">
-        <span class="lane-title">{props.title}</span>
-        <span class="lane-sub num">{count(props.list.total)} ref{props.list.total === 1 ? "" : "s"}</span>
+    <div className={`lane${empty ? " empty" : ""}`}>
+      <div className="lane-head">
+        <span className="lane-title">{props.title}</span>
+        <span className="lane-sub num">
+          {count(props.total)} ref{props.total === 1 ? "" : "s"}
+        </span>
       </div>
-      <span class="lane-sub">{props.sub}</span>
+      <span className="lane-sub">{props.sub}</span>
       {empty ? (
-        <span class="small" style={{ color: "var(--partial-ink)" }}>{props.emptyNote}</span>
+        <span className="small" style={{ color: "var(--partial-ink)" }}>
+          {props.emptyNote}
+        </span>
       ) : (
         <ul>
-          {props.list.items.map((r) => <li key={r}><code>{r}</code></li>)}
-          {props.list.total > props.cap && <li class="small muted">+ {count(props.list.total - props.cap)} more in the manifest</li>}
+          {props.refs.map((r) => (
+            <li key={r}>
+              <code>{r}</code>
+            </li>
+          ))}
+          {props.total > props.refs.length && <li className="small muted">+ {count(props.total - props.refs.length)} more in the manifest</li>}
         </ul>
       )}
     </div>
@@ -226,7 +351,11 @@ function Lane(props: { title: string; sub: string; list: CappedList; emptyNote: 
 }
 
 function Arrow(): JSX.Element {
-  return <span class="flow-arrow" aria-hidden="true"><Icon name="arrow" size={18} /></span>;
+  return (
+    <span className="flow-arrow" aria-hidden="true">
+      <Icon name="arrow" size={18} />
+    </span>
+  );
 }
 
 function InjectionParams(props: { text: string }): JSX.Element {
@@ -236,127 +365,167 @@ function InjectionParams(props: { text: string }): JSX.Element {
   } catch {
     // Show the canonical JSON verbatim if it does not parse.
   }
-  return <pre class="code">{pretty}</pre>;
+  return <pre className="code">{pretty}</pre>;
 }
 
-export function BreakDetail(props: { breakKey: string }): JSX.Element {
-  const res = all(useResource(() => data.breaks(), "breaks"), useResource(() => data.documents(), "documents"));
+function precedence(f: Finding): string {
+  return isCategory(f.category) ? String(CATEGORY_PRECEDENCE.indexOf(f.category) + 1) : "?";
+}
+
+function BreakBody(props: { b: BreakDetail; runId: string; meta: readonly Meta[] }): JSX.Element {
+  const { b, runId } = props;
+  const info = subtypeInfo(b.subtype);
+  const winner = b.contributing_findings[0];
+  return (
+    <>
+      <PageHead
+        eyebrow={`L00 · Break · ${b.break_id} · ${runId}`}
+        title={b.break_key}
+        actions={
+          <>
+            <SyntheticTag label="Manifest label" />
+            {b.golden_id !== null && (
+              <a className="btn" href={href(["golden", b.golden_id])}>
+                <Icon name="golden" size={14} /> {b.golden_id}
+              </a>
+            )}
+          </>
+        }
+      >
+        <p>{info?.summary ?? ""}</p>
+      </PageHead>
+      <GroundTruthBanner meta={props.meta} />
+      <div className="grid wide-left">
+        <Panel title="Classification">
+          <dl className="kv">
+            <dt>Category</dt>
+            <dd>
+              <CategoryTag category={b.category} />
+            </dd>
+            <dt>Sub-type</dt>
+            <dd>
+              <code>{b.subtype}</code>
+            </dd>
+            <dt>Key kind</dt>
+            <dd>
+              <code>{b.key_kind}</code> {b.key_kind === "TXN" ? "· one gateway transaction" : "· one settlement batch"}
+            </dd>
+            <dt>Batch</dt>
+            <dd>{b.batch_id === null ? <span className="muted">none</span> : <code>{b.batch_id}</code>}</dd>
+            <dt>Valid date</dt>
+            <dd className="num">{b.valid_date}</dd>
+            <dt>Delta</dt>
+            <dd>
+              <Delta delta={b.delta} days={b.delta_days} />
+            </dd>
+            {b.fx_snapshot_id !== null && (
+              <>
+                <dt>FX snapshot</dt>
+                <dd>
+                  <code>{b.fx_snapshot_id}</code>
+                </dd>
+              </>
+            )}
+            <dt>Exposure</dt>
+            <dd>
+              <MoneyText money={b.exposure} /> <span className="muted small">{b.key_kind === "TXN" ? "row gross" : "batch net"}</span>
+            </dd>
+            <dt>Rows touched</dt>
+            <dd className="num">{count(b.touched_refs_total)}</dd>
+          </dl>
+        </Panel>
+        <Panel title="Root cause (generator text)">
+          <div className="stack">
+            <p>{b.root_cause_text}</p>
+            <p className="small muted">Written by the generator when it injected the break. It is a test label, not an investigation result.</p>
+          </div>
+        </Panel>
+      </div>
+      <Panel
+        title="Footprint across ledgers"
+        sub="How the refs link: a gateway transaction (GTX…) settles in a batch (SB…); the bank credits the batch (bank line BRA…/BRB…); the ERP journals both, as journal_id:line_no."
+      >
+        <div className="flow">
+          <Lane title="Gateway" sub="gateway_txn_ids" refs={b.gateway_txn_ids} total={b.ref_counts.gateway} emptyNote="No gateway row in the footprint." />
+          <Arrow />
+          <Lane title="Bank" sub="bank_line_refs (BRA… MT940, BRB… CSV)" refs={b.bank_line_refs} total={b.ref_counts.bank} emptyNote="No bank line: the credit is absent or not part of this key." />
+          <Arrow />
+          <Lane title="ERP general ledger" sub="gl_line_refs (journal_id:line_no)" refs={b.gl_line_refs} total={b.ref_counts.gl} emptyNote="No GL line: the journal is absent or not part of this key." />
+        </div>
+      </Panel>
+      <Panel title="Contributing findings" sub="Every check that fired for this key, winner first. When several categories apply, C-2 precedence picks the winner." flush>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Check</th>
+                <th scope="col">Category</th>
+                <th scope="col">Sub-type</th>
+                <th scope="col" className="right">
+                  Delta
+                </th>
+                <th scope="col">FX snapshot</th>
+                <th scope="col">Role</th>
+              </tr>
+            </thead>
+            <tbody>
+              {b.contributing_findings.map((f, i) => (
+                <tr key={`${f.check_id}-${String(i)}`}>
+                  <td>
+                    <code>{f.check_id}</code>
+                  </td>
+                  <td>{humanize(f.category)}</td>
+                  <td>
+                    <code>{f.subtype}</code>
+                  </td>
+                  <td className="right">
+                    <Delta delta={f.delta} days={f.delta_days} />
+                  </td>
+                  <td>{f.fx_snapshot_id === null ? <span className="muted">—</span> : <code>{f.fx_snapshot_id}</code>}</td>
+                  <td>{i === 0 ? <span className="tag accent">Winner</span> : <span className="small muted">precedence {precedence(f)}</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {winner !== undefined && winner.category !== b.category && (
+          <div style={{ padding: "12px 20px" }}>
+            <Callout tone="warn" title="Winner category differs from the break category" />
+          </div>
+        )}
+      </Panel>
+      <div className="grid two">
+        <Panel title="Evidence filed with this break" sub={`${count(b.evidence_doc_count)} documents, decoys included.`}>
+          {b.evidence_doc_ids.length === 0 ? (
+            <EmptyState title="No evidence documents" />
+          ) : (
+            <div className="row">
+              {b.evidence_doc_ids.map((id) => (
+                <a key={id} className="chip" href={href(["evidence", runId, id])}>
+                  <code>{id}</code>
+                </a>
+              ))}
+            </div>
+          )}
+        </Panel>
+        <Panel title="Injection parameters" sub="Canonical JSON recorded by the generator. Amounts and rates are strings.">
+          <InjectionParams text={b.injection_params} />
+        </Panel>
+      </div>
+      <div className="row small muted">
+        <span>Break id</span>
+        <Hash value={b.break_id} label="break id" />
+      </div>
+      <SourceFoot meta={props.meta} />
+    </>
+  );
+}
+
+export function BreakDetailView(props: { runId: string; breakId: string }): JSX.Element {
+  const res = useApiResource(`break:${props.runId}:${props.breakId}`, (c, s) => c.breakDetail(props.runId, props.breakId, s));
   return (
     <Load resource={res} label="break">
-      {([fixture, docs]) => {
-        if (fixture === null) return <><PageHead eyebrow="L00 · Break" title={props.breakKey} /><Panel><NoSnapshot /></Panel></>;
-        const b = fixture.breaks.find((x) => x.break_key === props.breakKey);
-        if (b === undefined) {
-          return (
-            <>
-              <PageHead eyebrow="L00 · Break" title={props.breakKey} />
-              <Panel><EmptyState title="No break with this key in the manifest"><p><a href={href(["breaks"])}>Back to the explorer</a></p></EmptyState></Panel>
-            </>
-          );
-        }
-        const info = subtypeInfo(b.subtype);
-        const docIndex = new Map<string, EvidenceDocument>((docs?.documents ?? []).map((d) => [d.doc_id, d]));
-        const winner = b.contributing_findings[0];
-        return (
-          <>
-            <PageHead
-              eyebrow={`L00 · Break · ${b.break_id}`}
-              title={b.break_key}
-              actions={<><SyntheticTag label="Manifest label" />{b.golden_id !== null && <a class="btn" href={href(["golden", b.golden_id])}><Icon name="golden" size={14} /> {b.golden_id}</a>}</>}
-            >
-              <p>{info?.summary ?? ""}</p>
-            </PageHead>
-            <ManifestNotice />
-            <div class="grid wide-left">
-              <Panel title="Classification">
-                <dl class="kv">
-                  <dt>Category</dt><dd><CategoryTag category={b.category} /></dd>
-                  <dt>Sub-type</dt><dd><code>{b.subtype}</code></dd>
-                  <dt>Key kind</dt><dd><code>{b.key_kind}</code> {b.key_kind === "TXN" ? "· one gateway transaction" : "· one settlement batch"}</dd>
-                  <dt>Batch</dt><dd>{b.batch_id === null ? <span class="muted">none</span> : <code>{b.batch_id}</code>}</dd>
-                  <dt>Valid date</dt><dd class="num">{b.valid_date} {b.key_kind === "BATCH" ? <span class="muted small">(expected settlement)</span> : <span class="muted small">(business date)</span>}</dd>
-                  <dt>Delta</dt><dd><Delta b={b} /></dd>
-                  {b.fx_snapshot_id !== null && <><dt>ERP FX snapshot</dt><dd><code>{b.fx_snapshot_id}</code></dd></>}
-                  <dt>Exposure</dt><dd><Amount value={b.exposure_amount} currency={b.exposure_currency} /> <span class="muted small">{b.key_kind === "TXN" ? "row gross" : "batch net"}</span></dd>
-                  <dt>Rows touched</dt><dd class="num">{count(b.touched_refs_total)}</dd>
-                </dl>
-              </Panel>
-              <Panel title="Root cause (generator text)">
-                <div class="stack">
-                  <p>{b.root_cause_text}</p>
-                  <p class="small muted">Written by the generator when it injected the break. It is a test label, not an investigation result.</p>
-                </div>
-              </Panel>
-            </div>
-            <Panel title="Footprint across ledgers" sub={`The money trail of this ${b.key_kind === "TXN" ? "transaction" : "batch"}: gateway rows settle in a batch, the bank credits the batch, and the ERP journals both.`}>
-              <div class="flow">
-                <Lane title="Gateway" sub="gateway_txn_ids" list={b.gateway_txn_ids} cap={fixture.list_cap} emptyNote="No gateway row in the footprint." />
-                <Arrow />
-                <Lane title="Bank" sub="bank_line_refs (BRA… MT940, BRB… CSV)" list={b.bank_line_refs} cap={fixture.list_cap} emptyNote="No bank line: the credit is absent or not part of this key." />
-                <Arrow />
-                <Lane title="ERP general ledger" sub="gl_line_refs (journal:line)" list={b.gl_line_refs} cap={fixture.list_cap} emptyNote="No GL line: the journal is absent or not part of this key." />
-              </div>
-            </Panel>
-            <Panel title="Contributing findings" sub="Every check that fired for this key, winner first. When several categories apply, C-2 precedence picks the winner." flush>
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th scope="col">Check</th><th scope="col">Category</th><th scope="col">Sub-type</th><th scope="col" class="right">Delta</th><th scope="col">FX snapshot</th><th scope="col">Role</th></tr></thead>
-                  <tbody>
-                    {b.contributing_findings.map((f, i) => (
-                      <tr key={`${f.check_id}-${String(i)}`}>
-                        <td><code>{f.check_id}</code></td>
-                        <td>{humanize(f.category)}</td>
-                        <td><code>{f.subtype}</code></td>
-                        <td class="right"><Delta b={f} /></td>
-                        <td>{f.fx_snapshot_id === null ? <span class="muted">—</span> : <code>{f.fx_snapshot_id}</code>}</td>
-                        <td>{i === 0 ? <span class="tag accent">Winner</span> : <span class="small muted">precedence {isCategory(f.category) ? CATEGORY_PRECEDENCE.indexOf(f.category) + 1 : "?"}</span>}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {winner !== undefined && winner.category !== b.category && (
-                <div style={{ padding: "12px 20px" }}><Callout tone="warn" title="Winner category differs from the break category" /></div>
-              )}
-            </Panel>
-            <div class="grid two">
-              <Panel title="Evidence filed with this break" sub={b.evidence_doc_ids.length === 0 ? "No documents." : `${String(b.evidence_doc_ids.length)} documents, decoys included.`} flush>
-                {b.evidence_doc_ids.length === 0 ? (
-                  <EmptyState title="No evidence documents" />
-                ) : (
-                  <div class="table-wrap">
-                    <table>
-                      <thead><tr><th scope="col">Document</th><th scope="col">Kind</th><th scope="col">Labels</th></tr></thead>
-                      <tbody>
-                        {b.evidence_doc_ids.map((id) => {
-                          const d = docIndex.get(id);
-                          return (
-                            <tr key={id}>
-                              <td>{d === undefined ? <code>{id}</code> : <a href={href(["evidence", id])}><code>{id}</code></a>}</td>
-                              <td>{d === undefined ? <span class="muted small">not in snapshot</span> : humanize(d.kind)}</td>
-                              <td class="row">
-                                {d?.is_decoy === true && <span class="tag decoy">Decoy</span>}
-                                {d?.has_prompt_injection === true && <span class="tag inject"><Icon name="shield" size={12} /> Injection</span>}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </Panel>
-              <Panel title="Injection parameters" sub="Canonical JSON recorded by the generator. Amounts and rates are strings.">
-                <InjectionParams text={b.injection_params} />
-              </Panel>
-            </div>
-            <div class="row small muted">
-              <span>Break id</span><Hash value={b.break_id} label="break id" />
-            </div>
-            <SourceFoot provenance={fixture.provenance} />
-          </>
-        );
-      }}
+      {(b, meta) => <BreakBody b={b} runId={props.runId} meta={meta} />}
     </Load>
   );
 }
