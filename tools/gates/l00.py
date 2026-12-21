@@ -198,6 +198,30 @@ def check_golden_validate(outcome: Outcome) -> Check:
     return Check(True, numbers=numbers)
 
 
+def check_make(outcome: Outcome) -> Check:
+    if outcome.exit_code:
+        return Check(False, f"make check exited {outcome.exit_code}")
+    return Check(True)
+
+
+def check_determinism(outcome: Outcome, first: str, second: str) -> Check:
+    """Step 5: the second generate exited 0 and its tree hash equals the first's."""
+    if outcome.exit_code:
+        return Check(False, f"lp-chaos exited {outcome.exit_code}")
+    numbers: dict[str, Number] = {"tree_sha256": first, "again_tree_sha256": second}
+    if first != second:
+        return Check(False, "the two runs differ", numbers)
+    return Check(True, numbers=numbers)
+
+
+def step_result(name: str, argv: list[str], outcome: Outcome, found: Check) -> StepResult:
+    """The report row. ``detail`` explains a failure, so a passing step carries none."""
+    return StepResult(
+        name, argv, outcome.exit_code, outcome.elapsed_ms, found.passed, found.numbers,
+        "" if found.passed else found.detail,
+    )  # fmt: skip
+
+
 def same_files(left: Path, right: Path, names: Sequence[str]) -> list[str]:
     """Names whose bytes differ, or that are missing on either side."""
     return [
@@ -293,11 +317,7 @@ class RealSteps:  # pragma: no cover - drives the real tools; run by `make gate-
     def _run(self, name: str, argv: list[str], check: Callable[[Outcome], Check]) -> StepResult:
         self.say(f"$ {' '.join(argv)}\n")
         outcome = self.execute(argv)
-        found = check(outcome)
-        return StepResult(
-            name, argv, outcome.exit_code, outcome.elapsed_ms, found.passed, found.numbers,
-            found.detail,
-        )  # fmt: skip
+        return step_result(name, argv, outcome, check(outcome))
 
     def step_images(self) -> StepResult:
         refs = check_compose.pinned_images(ROOT / check_compose.COMPOSE_FILE)
@@ -315,10 +335,7 @@ class RealSteps:  # pragma: no cover - drives the real tools; run by `make gate-
         return self._run("stack", argv, check_stack)
 
     def step_check(self) -> StepResult:
-        def ok(outcome: Outcome) -> Check:
-            return Check(outcome.exit_code == 0, f"make check exited {outcome.exit_code}")
-
-        return self._run("check", ["make", "check"], ok)
+        return self._run("check", ["make", "check"], check_make)
 
     def _generate(self, out: str) -> list[str]:
         return ["lp-chaos", "generate", "--seed", "42", "--rows", "100000", "--force", "--out", out]
@@ -332,11 +349,10 @@ class RealSteps:  # pragma: no cover - drives the real tools; run by `make gate-
     def step_determinism(self) -> StepResult:
         def same(outcome: Outcome) -> Check:
             if outcome.exit_code:
-                return Check(False, f"lp-chaos exited {outcome.exit_code}")
+                return check_determinism(outcome, "", "")
             first = tree_sha256(ROOT / DATASET, lambda _: True)
             second = tree_sha256(ROOT / SIBLING, lambda _: True)
-            numbers: dict[str, Number] = {"tree_sha256": first, "again_tree_sha256": second}
-            return Check(first == second, "the two runs differ", numbers)
+            return check_determinism(outcome, first, second)
 
         return self._run("determinism", self._generate(SIBLING), same)
 

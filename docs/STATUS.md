@@ -85,11 +85,12 @@ steps, exit 0, total ≈ 16.7 min. Report: `out/gates/L00-report.json` (`gate-re
    ran on the machine at the same time (file reads, one `lp-chaos --help`), so the cause is not
    proven. Run the clean-clone gate on an otherwise idle machine. If it exceeds 60 s, profile
    before changing anything (plan Task 14 rule); the budget is not to be raised quietly.
-7. **The gate report's `detail` field is set on passing steps.** In `L00-report.json`, the
-   passing `determinism` step carries `"detail": "the two runs differ"` (its hashes are equal),
-   and `check` carries `"make check exited 0"`. The verdicts are correct; only the text
-   misleads. Cause: `tools/gates/l00.py` builds `Check(passed, "<failure text>", …)` whatever
-   the outcome. Fix test-first: `detail` is empty when `passed` is true.
+7. **Fixed: the gate report set `detail` on passing steps.** The 2026-12-21 report (written
+   before the fix) shows the passing `determinism` step with `"detail": "the two runs differ"`
+   (its hashes are equal) and `check` with `"make check exited 0"`. The verdicts were correct;
+   only the text misled. `tools/gates/l00.py` now builds every report row through
+   `step_result`, which leaves `detail` empty on a pass, and the check and determinism verdicts
+   are pure functions with tests. The next gate run writes the corrected report.
 
 ## Next layer
 

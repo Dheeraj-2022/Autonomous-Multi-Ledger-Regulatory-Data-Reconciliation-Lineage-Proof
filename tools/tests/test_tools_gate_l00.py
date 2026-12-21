@@ -94,6 +94,43 @@ def test_gate_images_names_make_pull(monkeypatch: pytest.MonkeyPatch) -> None:
     assert l00.check_images(["a@sha256:1"], inspect).passed
 
 
+def test_gate_make_check_pass_has_no_detail() -> None:
+    assert l00.check_make(Outcome(0, "", 1_000)) == l00.Check(True)
+    failed = l00.check_make(Outcome(2, "", 1_000))
+    assert not failed.passed
+    assert failed.detail == "make check exited 2"
+
+
+def test_gate_determinism_equal_hashes_pass_without_detail() -> None:
+    found = l00.check_determinism(Outcome(0, "", 1_000), "a" * 64, "a" * 64)
+    assert found.passed
+    assert found.detail == ""
+    assert found.numbers == {"tree_sha256": "a" * 64, "again_tree_sha256": "a" * 64}
+
+
+def test_gate_determinism_differing_hashes_fail_with_detail() -> None:
+    found = l00.check_determinism(Outcome(0, "", 1_000), "a" * 64, "b" * 64)
+    assert not found.passed
+    assert found.detail == "the two runs differ"
+    assert found.numbers["again_tree_sha256"] == "b" * 64
+
+
+def test_gate_determinism_needs_exit_0() -> None:
+    found = l00.check_determinism(Outcome(3, "", 1_000), "a" * 64, "a" * 64)
+    assert not found.passed
+    assert found.detail == "lp-chaos exited 3"
+
+
+def test_gate_step_result_never_carries_failure_text_on_a_pass() -> None:
+    outcome = Outcome(0, "", 7)
+    passed = l00.step_result("check", ["make", "check"], outcome, l00.Check(True, "stale text"))
+    assert passed.passed
+    assert passed.detail == ""
+    failed = l00.step_result("check", ["make", "check"], outcome, l00.Check(False, "why"))
+    assert failed.detail == "why"
+    assert (failed.name, failed.command, failed.elapsed_ms) == ("check", ["make", "check"], 7)
+
+
 def test_gate_same_files_compares_bytes(tmp_path: Path) -> None:
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
