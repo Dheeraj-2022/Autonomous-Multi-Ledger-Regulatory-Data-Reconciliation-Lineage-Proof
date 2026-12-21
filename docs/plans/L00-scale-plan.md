@@ -1,6 +1,6 @@
 # L00 scale proof: 1M–10M rows, measured on CI — plan
 
-**Status:** DRAFT 2026-12-21. Awaiting owner approval ("approved"). No code is written before it.
+**Status:** APPROVED 2026-12-21. Push to GitHub (D6) still needs its own explicit go-ahead.
 **Scope owner decision (2026-12-21):** "1 to 1 million" means **rows**, proven up to the spec's
 10M. Concurrent users, tenants and auth are not L00 capabilities (see §9).
 **Closes:** STATUS known gap 2 ("the spec's 'scalable to 10M rows' is not demonstrated yet").
