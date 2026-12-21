@@ -199,3 +199,27 @@ Each dataset is deleted after its step to keep disk use under the runner's limit
 ## 10. New dependencies
 
 None.
+
+---
+
+## 11. As built (2026-12-21)
+
+Commits `3d6131e` (core), `b272838` (child runner), `2641070` (CLI and `make scale-L00`),
+`35eee70` (`scale.yml`). Where the build differs from the plan above:
+
+| # | Plan said | Built | Why |
+|---|---|---|---|
+| B1 | "semgrep float-ban already covers `tools/`" | Wrong: the rule scans `**/src/**/*.py` only. `test_scale_package_has_no_float` (AST) guards `tools/scale`: no float literal or `float` name anywhere, and no true division in `core.py`. | Correct the claim; keep the guarantee. |
+| B2 | No `--config` option | `--config PATH`, recorded in the report (default `config/generator/default.v1.yaml`). | The default config refuses fewer than ~20K rows (`settlement_lag_cross_month` needs 6 eligible targets at 5K), so the in-suite smoke test uses the API tests' small config at 2,500 rows. 20K with the default config was run separately through `make scale-L00`. |
+| B3 | `scale-1m` also verifies 2M; 5M verify in `scale-10m`; timeouts 60/240 min | `scale-1m`: `make test-slow` + 1M only. `scale-10m`: 10M generate against the 1M baseline, then 2M verify. 5M verify is not run. Timeouts 90/300 min. | Keep PR runs to the D1 claims. 20K generate takes 7.5 s locally, so 10M generate alone is about an hour. See B5 for why 5M verify would only re-prove an out-of-memory failure. |
+| B4 | Files listed in section 4 | Plus `tools/scale/run.py` (orchestration and `RealOps`); `__main__.py` only calls it. | Keeps the orchestration testable with a fake `Ops`. |
+| B5 | D2: measure 1M, 2M, 5M on CI first | Early local measurement (Windows, `tools.scale.child`). `lp-verify` peak RSS is 127,213,568 B at 20K rows and 384,012,288 B at 100K, about **3,210 B per row** on ≈ 63 MB fixed. Extrapolated: 1M ≈ 3.3 GB, 2M ≈ 6.5 GB, 5M ≈ 16 GB, **10M ≈ 32 GB**. The generator stays flat: 68,788,224 B at 20K. | Two points on one OS is an estimate, not proof. CI's 1M and 2M reports confirm or correct it. Even so, verify at 10M will not fit a standard runner with today's oracle. **D2 is now the owner's decision** (options a/b/c in section 2). |
+
+Local evidence: `make scale-L00 SCALE_ARGS="--rows 20000 --verify --determinism --force --out
+out/scale/smoke --report out/scale/L00-scale-20000.json"` gave PASS: generate 9,750 ms /
+68,788,224 B; verify recall 100.0 %, 4,203 ms / 127,213,568 B; determinism equal hashes,
+9,640 ms / 68,460,544 B. The Linux RSS path was exercised in a `python:3.12-slim` container
+(89,985,024 B peak for a 64 MiB allocation).
+
+**Still open:** the CI runs themselves. They need a push (D6), and then their reports replace
+the extrapolations above in STATUS.md.

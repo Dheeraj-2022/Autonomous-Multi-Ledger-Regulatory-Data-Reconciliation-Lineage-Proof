@@ -62,10 +62,15 @@ steps, exit 0, total ≈ 16.7 min. Report: `out/gates/L00-report.json` (`gate-re
 2. **The 1M-row memory test exists but was not run locally.** It is
    `test_chaos_1m_rows_peak_memory_bounded` (`@slow`), skipped at the owner's request to
    avoid long local runs. The spec's "scalable to 10M rows" is therefore not demonstrated
-   yet. Run it on CI or a larger host (`make test-slow`). A plan to prove 1M–10M rows on CI with
-   measured peak RSS is drafted and awaiting approval:
-   [L00-scale-plan](plans/L00-scale-plan.md). Note that the oracle behind `lp-verify` loads
-   the whole dataset into memory, so verify at 10M is unproven, and that plan measures it first.
+   yet. The proof harness is now built ([L00-scale-plan](plans/L00-scale-plan.md), approved
+   2026-12-21): `make scale-L00` and `.github/workflows/scale.yml`. It runs 1M generate + verify
+   + determinism on every PR, and 10M generate against a 1M baseline weekly, with peak RSS
+   measured by the stdlib. **No CI run has happened yet** (needs a push). Local evidence so far:
+   20K rows PASS; generate peak RSS stays flat (68,788,224 B at 20K). **`lp-verify` does not
+   scale to 10M on standard hardware as built.** Its oracle holds the whole dataset in memory:
+   127,213,568 B at 20K and 384,012,288 B at 100K, about 3.2 KB per row, so roughly 32 GB at
+   10M. Whether to stream the oracle, use a larger runner, or limit the verify claim is the
+   owner's decision (plan D2).
 3. **CI has never run.** Nothing has been pushed yet (plan D7/R12), so every CI job,
    including the gate-L00 job, is unproven on GitHub runners.
 4. **Done: the final whole-branch review (plan A11), 2026-12-19.** Four confirmed findings
