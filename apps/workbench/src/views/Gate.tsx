@@ -30,7 +30,7 @@ function Groups(props: { status: StatusReport }): JSX.Element {
         <ExitGatePill exitGate={props.status.exit_gate} />
       </dt>
       <dd>
-        <code>make gate-L00</code> has not run to completion. STATUS.md is the authority; this page never reports the gate passed.
+        STATUS.md records L00 as: <Md text={props.status.layer_state} />. STATUS.md is the authority; this page never reports the exit gate passed.
       </dd>
     </dl>
   );
