@@ -25,17 +25,16 @@ def test_api_status_parses_the_real_status_md(repo_root: Path) -> None:
         "golden validate",
         "golden rebuild",
     ]
-    # The 2026-12-21 working-copy run passed all 8 steps; the exit gate stays pending until
-    # the clean-clone run, and the parser must still say so.
+    # The 2026-12-21 clean-clone run passed all 8 steps and closed the exit gate. The parser
+    # still never reports "passed" (ADR-0006): without "pending" the state is "unrecognized".
     assert [s.state for s in report.steps] == ["passed"] * 8
-    assert report.exit_gate == "pending"
-    assert "clean-clone run pending" in report.layer_state
-    assert report.evidence_context is not None
-    assert "2026-12-21" in report.evidence_context
-    assert report.to_close is not None
-    assert "make gate-L00" in report.to_close
-    assert "clean clone" in report.to_close
-    assert len(report.known_gaps) == 7
+    assert report.exit_gate == "unrecognized"
+    assert "from a clean clone" in report.layer_state
+    assert "pending" not in report.layer_state.lower()
+    assert report.evidence_heading.startswith("L00 exit gate: clean-clone run")
+    assert report.evidence_context == "fresh GitHub clone, Windows 11, 2026-12-21"
+    assert report.to_close is None
+    assert len(report.known_gaps) == 8
     assert report.known_gaps[0].title.startswith("Golden v1 has no DENY verdict")
     assert report.counts == {"passed": 8, "partial": 0, "not-run": 0, "unrecognized": 0}
 
@@ -98,7 +97,7 @@ def test_api_status_endpoint(client: TestClient, repo_root: Path) -> None:
     [source] = body["meta"]["sources"]
     assert source["path"] == "docs/STATUS.md"
     assert source["kind"] == "repository"
-    assert body["data"]["exit_gate"] == "pending"
+    assert body["data"]["exit_gate"] == "unrecognized"  # never "passed" (ADR-0006)
 
 
 def test_api_status_endpoint_reports_malformed_file(

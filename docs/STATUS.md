@@ -2,7 +2,7 @@
 
 | Layer | Name | State | Plan | Evidence |
 |---|---|---|---|---|
-| L00 | Foundation & golden sandbox | **Built; `make gate-L00` PASS end to end from the working copy (2026-12-21); clean-clone run pending** | [L00-plan](plans/L00-plan.md) | below |
+| L00 | Foundation & golden sandbox | **Built; exit gate PASS: `make gate-L00` from a clean clone and from the working copy (2026-12-21)** | [L00-plan](plans/L00-plan.md) | below |
 | L01+ | — | not started | — | — |
 
 ## L00: what exists
@@ -33,26 +33,33 @@
   vitest, eslint and tsc for the UI) run inside `make check` and therefore inside the gate. The
   workbench adds no gate step and does not change the exit gate criteria.
 
-## L00 exit gate: full run (local working copy, Windows 11, 2026-12-21)
+## L00 exit gate: clean-clone run (fresh GitHub clone, Windows 11, 2026-12-21)
 
-One uninterrupted `make gate-L00` at HEAD `cc65ceb` (branch `feat/L00-workbench`, working tree
-clean apart from untracked editor settings and the draft scale plan). Result **PASS**, 8/8
-steps, exit 0, total ≈ 16.7 min. Report: `out/gates/L00-report.json` (`gate-report.v1`); log:
-`out/gates/L00-gate.log`. Both are git-ignored, local evidence.
+As the spec requires: `git clone` of `feat/L00-workbench` from GitHub at `2ea7422`, into a fresh
+directory whose path contains a space and `&`, then `make bootstrap pull gate-L00`. The stack ran
+under its own compose project (`COMPOSE_PROJECT_NAME=ledgerproof-cleanclone`), so it started from
+empty volumes with freshly generated secrets. Result **PASS**, 8/8 steps, exit 0, gate time
+≈ 14.5 min. Every passing step's report row has an empty `detail` (gap 7 fix). The report and log
+were local, outside the repo, and are quoted here.
 
 | Gate step | Criterion | Result | How it was proven |
 |---|---|---|---|
-| 0 images | every pinned image present | **PASS** | `make gate-L00`: 11 images, 1.3 s |
-| 1 stack | healthy < 180 s | **PASS** | `make gate-L00`: healthy in 8.2 s (warm; 49.3 s cold on 2026-12-18) |
-| 2 check | `make check` green | **PASS** (843.9 s) | `make gate-L00`: ruff clean; format 249 files; import contracts 10 kept, 0 broken; compose policy OK (12 services); eslint clean; semgrep rule fixtures 3/3 and scan clean; actionlint clean; mypy --strict 208 files, no issues; tsc clean; pytest **2,893 passed**, 10 deselected (slow/integration), 11 min 37 s; coverage gate OK (total 99 %, strict money/hash/oracle paths 100 %); vitest 16 files / 75 tests; integration 8 passed |
-| 3 generate | 100K rows, seed 42, < 60 s | **PASS**, thin margin | `lp-chaos generate --seed 42 --rows 100000 --force`: 59.5 s with evidence (35.6–47.6 s on earlier runs; see gap 6) |
-| 4 verify | recall 100 %, 0 missing/extra/mismatched | **PASS** | `lp-verify --dataset out/chaos/seed-42-rows-100000`: recall 100.0 %, missing 0, extra 0, mismatched 0; 27.5 s |
-| 5 determinism | second run, same tree hash | **PASS** | second generate into `out/chaos/seed-42-rows-100000-again`: both `tree_sha256` = `fc92356f…74acd72` |
+| 0 images | every pinned image present | **PASS** | `make gate-L00`: 11 images, 1.0 s |
+| 1 stack | healthy < 180 s | **PASS** | `make gate-L00`: healthy in 54.2 s **cold**, on empty volumes |
+| 2 check | `make check` green | **PASS** (720.0 s) | `make gate-L00`: import contracts 10 kept, 0 broken; mypy --strict 214 files, no issues; lint, eslint, tsc, semgrep and actionlint clean; pytest **2,947 passed**, 10 deselected (slow/integration), 10 min 4 s; coverage gate OK (strict money/hash/oracle paths 100 %); vitest 16 files / 76 tests; integration 8 passed |
+| 3 generate | 100K rows, seed 42, < 60 s | **PASS** | `lp-chaos generate --seed 42 --rows 100000 --force`: 38.8 s with evidence, on an idle machine |
+| 4 verify | recall 100 %, 0 missing/extra/mismatched | **PASS** | `lp-verify --dataset out/chaos/seed-42-rows-100000`: recall 100.0 %, missing 0, extra 0, mismatched 0; 15.4 s |
+| 5 determinism | second run, same tree hash | **PASS** | second generate into `out/chaos/seed-42-rows-100000-again`: both `tree_sha256` = `fc92356f…74acd72`, the same hash as the working-copy run |
 | 6 golden validate | 100 records, 12/12 | **PASS** | `lp-golden validate evals/golden/v1/golden.jsonl`: 100 records, 12/12 sub-types |
 | 7 golden rebuild | byte-equal; dataset_sha256 matches | **PASS** | `lp-golden build` into `out/gates/golden-rebuild`: 0 differing files; `dataset_sha256` `c1345ce5…db60a` = `source_run.json` |
 
-**To close L00:** run `make gate-L00` once more **from a clean clone**, as the spec requires
-(`git clone`, then `make bootstrap pull gate-L00`). That is the only remaining exit item.
+**Also passed from the working copy** (`cc65ceb`, 2026-12-21): 8/8 steps, check 843.9 s with
+2,893 tests, generate 59.5 s (gap 6), verify 27.5 s, the same `tree_sha256` and
+`dataset_sha256`. That dataset is the one in this machine's `out/chaos/seed-42-rows-100000`.
+
+**Earlier clean-clone attempt (also 2026-12-21, at `ed4534e`): FAIL at step 2.** One test failed
+out of 2,947: `test_workflow_files_lists_yaml_and_refuses_none` still expected `ci.yml` to be the
+only workflow after `scale.yml` was added. Fixed in `2ea7422`, then the run above passed.
 
 ## Known gaps
 
@@ -72,8 +79,11 @@ steps, exit 0, total ≈ 16.7 min. Report: `out/gates/L00-report.json` (`gate-re
    10M. **Decided (ADR-0007, 2026-12-21):** L00 claims the generator to 10M rows, and oracle
    verification only up to the largest size a CI scale report shows passing. A streaming oracle
    is follow-up work, not L00.
-3. **CI has never run.** Nothing has been pushed yet (plan D7/R12), so every CI job,
-   including the gate-L00 job, is unproven on GitHub runners.
+3. **CI results not yet reviewed.** The branch was pushed on 2026-12-21 (`ed4534e`, then
+   `2ea7422`), so `ci.yml` and the `scale.yml` 1M job run for the first time on GitHub. Their
+   results have not been read from this machine (no `gh` CLI). Expect `ed4534e`'s `test` job to
+   fail on the workflow-list test fixed in `2ea7422`. Until the GitHub run of `2ea7422` is
+   checked, every CI job, including gate-L00 and scale-1m, is unproven on GitHub runners.
 4. **Done: the final whole-branch review (plan A11), 2026-12-19.** Four confirmed findings
    were fixed test-first:
    - a Decimal canonical-form hash collision (`1E-1000000` hashed like `0`; see the
@@ -84,19 +94,26 @@ steps, exit 0, total ≈ 16.7 min. Report: `out/gates/L00-report.json` (`gate-re
 
    Details are in the plan's Task 16 as-built note. Default-config generator outputs and
    golden v1 are unchanged by these fixes.
-5. **`make gate-L00` has not yet run from a clean clone.** It passed end to end from the working
-   copy on 2026-12-21 (table above). The clean-clone run is the only open L00 exit item.
-6. **The `generate` step has almost no time margin on this machine.** The 2026-12-21 run took
-   59.5 s against the 60 s budget, while earlier runs took 35.6–47.6 s. Light concurrent work
-   ran on the machine at the same time (file reads, one `lp-chaos --help`), so the cause is not
-   proven. Run the clean-clone gate on an otherwise idle machine. If it exceeds 60 s, profile
-   before changing anything (plan Task 14 rule); the budget is not to be raised quietly.
+5. **Done: `make gate-L00` from a clean clone, 2026-12-21** (table above). This was the last L00
+   exit item.
+6. **Watch: the `generate` time budget is sensitive to machine load.** The working-copy run took
+   59.5 s against the 60 s budget while light work ran alongside it. The clean-clone run on an
+   idle machine took 38.8 s, in line with the earlier 35.6–47.6 s. Run the gate on an otherwise
+   idle machine. If it ever exceeds 60 s, profile before changing anything (plan Task 14 rule);
+   the budget is not to be raised quietly.
 7. **Fixed: the gate report set `detail` on passing steps.** The 2026-12-21 report (written
    before the fix) shows the passing `determinism` step with `"detail": "the two runs differ"`
    (its hashes are equal) and `check` with `"make check exited 0"`. The verdicts were correct;
    only the text misled. `tools/gates/l00.py` now builds every report row through
    `step_result`, which leaves `detail` empty on a pass, and the check and determinism verdicts
-   are pure functions with tests. The next gate run writes the corrected report.
+   are pure functions with tests. Confirmed by the clean-clone report: every passing step's
+   `detail` is empty.
+8. **The API and workbench cannot show "exit gate passed".** By design (ADR-0006,
+   `test_api_status_exit_never_claims_passed`), `exit_gate` is only `pending` or `unrecognized`,
+   so now that STATUS.md no longer says "pending", the workbench shows "Exit gate state
+   unrecognized" and quotes this file's L00 state word for word. Adding a `passed` state is a
+   contract change (OpenAPI snapshot, generated types, UI). It reverses a deliberate guard, so
+   it is the owner's call.
 
 ## Next layer
 
