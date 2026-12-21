@@ -7,6 +7,7 @@ logic in milliseconds and run it for real once on a tiny dataset.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 from fractions import Fraction
 from pathlib import Path
@@ -16,7 +17,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tools.scale import child, core
+from tools.scale import child, core, run
 from tools.scale.core import Budgets, RunnerInfo, Step
 
 GIB = 1 << 30
@@ -89,6 +90,10 @@ def test_verdict_needs_the_baseline_it_was_promised() -> None:
 
 def test_verdict_needs_a_generate_step() -> None:
     assert core.evaluate(10, None, [step("verify")], Budgets()) == ["generate_missing"]
+
+
+def test_verdict_baseline_without_generate_names_the_missing_generate() -> None:
+    assert core.evaluate(10, 1, [step("baseline")], Budgets()) == ["generate_missing"]
 
 
 def test_verdict_fails_verify_not_exact() -> None:
@@ -243,6 +248,18 @@ def test_child_propagates_cli_exit_code(tmp_path: Path) -> None:
     assert _measured(out)["exit_code"] == 64
 
 
+@pytest.mark.parametrize(("code", "expected"), [(None, 0), ("bad usage", 1), (5, 5)])
+def test_child_maps_system_exit_codes_like_the_interpreter(
+    tmp_path: Path, code: int | str | None, expected: int
+) -> None:
+    def leave(_: list[str]) -> int:
+        raise SystemExit(code)
+
+    out = tmp_path / "rss.json"
+    assert child.run_child(leave, [], out) == expected
+    assert _measured(out)["exit_code"] == expected
+
+
 def test_child_writes_report_even_when_cli_raises(tmp_path: Path) -> None:
     def broken(_: list[str]) -> int:
         msg = "boom"
@@ -269,6 +286,218 @@ def test_child_main_refuses_an_unknown_cli(tmp_path: Path) -> None:
     out = tmp_path / "rss.json"
     assert child.main(["--rss-out", str(out), "--", "rm", "-rf"]) == 64
     assert not out.exists()
+
+
+# ---------------------------------------------------------------- the run (orchestration)
+
+VERIFY_OK = "recall 100.0 %, missing 0, extra 0, mismatched 0\n"
+
+
+class FakeOps:
+    """Records what the run asks for; every command succeeds unless told otherwise."""
+
+    def __init__(
+        self,
+        *,
+        exit_codes: dict[str, int] | None = None,
+        verify_output: str = VERIFY_OK,
+        hashes: tuple[str, str] = ("a" * 64, "a" * 64),
+        free: int = 100 * GIB,
+    ) -> None:
+        self.exit_codes = exit_codes or {}
+        self.verify_output = verify_output
+        self.hashes = list(hashes)
+        self.free = free
+        self.measured: list[tuple[str, list[str]]] = []
+        self.removed: list[Path] = []
+
+    def measure(self, name: core.StepName, argv: list[str]) -> run.Raw:
+        self.measured.append((name, argv))
+        output = self.verify_output if name == "verify" else "elapsed 1.000 s\n"
+        return run.Raw(self.exit_codes.get(name, 0), output, 1_000, GIB)
+
+    def tree_hash(self, _: Path) -> str:
+        return self.hashes.pop(0)
+
+    def remove(self, path: Path) -> None:
+        self.removed.append(path)
+
+    def runner(self, _: Path) -> RunnerInfo:
+        return RunnerInfo("Linux", 4, 16 * GIB, self.free)
+
+    def head(self) -> str:
+        return "f" * 64
+
+
+def _options(tmp_path: Path, **changes: object) -> run.Options:
+    base = run.Options(
+        rows=10_000_000,
+        out=tmp_path / "out",
+        report=tmp_path / "report.json",
+        verify=True,
+        determinism=True,
+        baseline_rows=1_000_000,
+        config=None,
+        force=False,
+        keep=False,
+    )
+    return dataclasses.replace(base, **changes)  # type: ignore[arg-type]
+
+
+def _written(path: Path) -> dict[str, object]:
+    loaded = json.loads(path.read_text("utf-8"))
+    assert isinstance(loaded, dict)
+    jsonschema.validate(loaded, core.load_schema())
+    return loaded
+
+
+def test_scale_run_order_arguments_and_cleanup(tmp_path: Path) -> None:
+    ops = FakeOps()
+    opts = _options(tmp_path)
+    assert run.run_scale(opts, ops) == 0
+    out = opts.out
+    assert ops.measured == [
+        ("baseline", [*run.generate_argv(1_000_000, out / "baseline", None)]),
+        ("generate", [*run.generate_argv(10_000_000, out / "dataset", None)]),
+        ("verify", ["lp-verify", "--dataset", str(out / "dataset")]),
+        ("determinism", [*run.generate_argv(10_000_000, out / "again", None)]),
+    ]
+    assert run.generate_argv(5, out, None) == [
+        "lp-chaos", "generate", "--seed", "42", "--rows", "5", "--evidence", "none",
+        "--out", str(out),
+    ]  # fmt: skip
+    assert ops.removed == [out / "baseline", out / "again", out / "dataset"]
+    report = _written(opts.report)
+    assert report["result"] == "PASS"
+    assert report["head"] == "f" * 64
+    assert [s["name"] for s in report["steps"]] == [  # type: ignore[attr-defined]
+        "baseline",
+        "generate",
+        "verify",
+        "determinism",
+    ]
+
+
+def test_scale_run_passes_a_config_through(tmp_path: Path) -> None:
+    ops = FakeOps()
+    config = tmp_path / "small.v1.yaml"
+    opts = _options(tmp_path, config=config, baseline_rows=None, determinism=False)
+    assert run.run_scale(opts, ops) == 0
+    assert ops.measured[0][1][-2:] == ["--config", str(config)]
+    assert _written(opts.report)["config"] == str(config)
+
+
+def test_scale_run_keep_leaves_datasets(tmp_path: Path) -> None:
+    ops = FakeOps()
+    assert run.run_scale(_options(tmp_path, keep=True), ops) == 0
+    assert ops.removed == []
+
+
+def test_scale_run_refuses_nonempty_out_without_force(tmp_path: Path) -> None:
+    opts = _options(tmp_path)
+    opts.out.mkdir()
+    (opts.out / "left-over").write_text("x", "utf-8")
+    ops = FakeOps()
+    assert run.run_scale(opts, ops) == 2
+    assert ops.measured == []
+    assert not opts.report.exists()
+    forced = FakeOps()
+    assert run.run_scale(_options(tmp_path, force=True), forced) == 0
+    assert forced.removed[0] == opts.out
+
+
+def test_scale_run_refuses_short_disk_before_writing(tmp_path: Path) -> None:
+    ops = FakeOps(free=1)
+    assert run.run_scale(_options(tmp_path), ops) == 2
+    assert ops.measured == []
+    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "report.json").exists()
+
+
+def test_scale_run_reports_an_inexact_verify(tmp_path: Path) -> None:
+    ops = FakeOps(verify_output="recall 99.8 %, missing 1, extra 0, mismatched 0\n")
+    opts = _options(tmp_path, baseline_rows=None, determinism=False)
+    assert run.run_scale(opts, ops) == 1
+    report = _written(opts.report)
+    assert report["failed_checks"] == ["verify_failed"]
+    verify = report["steps"][1]  # type: ignore[index]
+    assert verify["numbers"]["missing"] == 1
+    assert verify["detail"] == "the oracle does not find exactly the manifest"
+
+
+def test_scale_run_reports_differing_trees(tmp_path: Path) -> None:
+    ops = FakeOps(hashes=("a" * 64, "b" * 64))
+    opts = _options(tmp_path, baseline_rows=None, verify=False)
+    assert run.run_scale(opts, ops) == 1
+    assert _written(opts.report)["failed_checks"] == ["determinism_failed"]
+
+
+def test_scale_run_stops_after_a_failed_generate(tmp_path: Path) -> None:
+    ops = FakeOps(exit_codes={"generate": 137})
+    opts = _options(tmp_path, baseline_rows=None)
+    assert run.run_scale(opts, ops) == 1
+    assert [name for name, _ in ops.measured] == ["generate"]
+    report = _written(opts.report)
+    assert report["failed_checks"] == ["generate_failed"]
+    assert ops.removed == [opts.out / "dataset"]
+
+
+def test_scale_cli_parses_options(tmp_path: Path) -> None:
+    argv = [
+        "run", "--rows", "1000000", "--verify", "--determinism", "--baseline-rows", "100000",
+        "--out", str(tmp_path / "o"), "--report", str(tmp_path / "r.json"),
+    ]  # fmt: skip
+    opts = run.parse_options(argv)
+    assert (opts.rows, opts.verify, opts.determinism, opts.baseline_rows) == (
+        1_000_000,
+        True,
+        True,
+        100_000,
+    )
+    assert (opts.config, opts.force, opts.keep) == (None, False, False)
+    with pytest.raises(SystemExit):
+        run.parse_options(["run", "--rows", "0", "--out", "o", "--report", "r"])
+
+
+def test_scale_run_real_2500_rows_generate_verify_determinism(tmp_path: Path) -> None:
+    """The real harness end to end on a tiny dataset: real child processes, real RSS."""
+    import yaml  # noqa: PLC0415
+
+    from ledgerproof.testing.chaos_generator.config import load_generator_config  # noqa: PLC0415
+
+    root = Path(__file__).resolve().parents[2]
+    data = load_generator_config(root / "config/generator/default.v1.yaml").model_dump(mode="json")
+    data.update(
+        min_per_subtype=2,
+        batch_size_buckets=[[50, 90, 1]],
+        currency_mix_bps={"INR": 2500, "USD": 2500, "EUR": 2500, "AED": 2500},
+    )
+    config = tmp_path / "small.v1.yaml"
+    config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    opts = run.Options(
+        rows=2_500,
+        out=tmp_path / "out",
+        report=tmp_path / "L00-scale-2500.json",
+        verify=True,
+        determinism=True,
+        baseline_rows=None,
+        config=config,
+        force=False,
+        keep=False,
+    )
+    assert run.run_scale(opts, run.RealOps()) == 0
+    report = _written(opts.report)
+    assert report["result"] == "PASS"
+    steps = report["steps"]
+    assert isinstance(steps, list)
+    assert [s["name"] for s in steps] == ["generate", "verify", "determinism"]
+    for s in steps:
+        assert s["exit_code"] == 0
+        assert s["peak_rss_bytes"] > 32 * MIB
+    assert steps[1]["numbers"]["recall"] == "100.0"
+    assert steps[2]["numbers"]["tree_sha256"] == steps[2]["numbers"]["again_tree_sha256"]
+    assert not (opts.out / "dataset").exists()
+    assert not (opts.out / "again").exists()
 
 
 def test_runner_info_describes_this_machine(tmp_path: Path) -> None:

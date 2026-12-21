@@ -111,10 +111,8 @@ else:
 
 
 def _existing(path: Path) -> Path:
-    for candidate in (path, *path.parents):
-        if candidate.exists():
-            return candidate
-    return Path.cwd()
+    """The nearest existing ancestor of an absolute path (the drive or root always exists)."""
+    return next(candidate for candidate in (path, *path.parents) if candidate.exists())
 
 
 def runner_info(out: Path) -> RunnerInfo:
