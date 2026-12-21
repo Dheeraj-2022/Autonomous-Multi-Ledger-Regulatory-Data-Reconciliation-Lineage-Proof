@@ -15,6 +15,25 @@ def _write_log(root: Path, text: str) -> None:
     (gates / "L00-gate.log").write_text(text, "utf-8")
 
 
+def _write_status(root: Path, check_result: str) -> None:
+    """A minimal STATUS.md owned by the test, so its precondition does not drift with the
+    real document (which changes whenever the gate is re-run)."""
+    rows = [
+        "| 0 images | c | **PASS** | p |",
+        "| 1 stack | c | **PASS** | p |",
+        f"| 2 check | c | {check_result} | p |",
+        "| 3 generate | c | **PASS** | p |",
+        "| 4 verify | c | **PASS** | p |",
+    ]
+    text = (
+        "| L00 | Foundation | **Built; full run pending** | x | y |\n\n"
+        "## L00 exit gate: evidence (test)\n\n"
+        "| Gate step | Criterion | Result | How it was proven |\n"
+        "|---|---|---|---|\n" + "\n".join(rows) + "\n\n## Known gaps\n\n1. **One.** text\n"
+    )
+    (root / "docs" / "STATUS.md").write_text(text, "utf-8")
+
+
 def test_api_gate_absent_log_is_reported_absent(
     sandbox_repo: Path, client_for: Callable[[Path], TestClient]
 ) -> None:
@@ -30,6 +49,7 @@ def test_api_gate_absent_log_is_reported_absent(
 def test_api_gate_interrupted_log(
     sandbox_repo: Path, interrupted_log: str, client_for: Callable[[Path], TestClient]
 ) -> None:
+    _write_status(sandbox_repo, "**partial**")
     _write_log(sandbox_repo, interrupted_log)
     body = client_for(sandbox_repo).get("/api/v1/gate/local-log").json()
     data = body["data"]
@@ -50,6 +70,15 @@ def test_api_gate_interrupted_log(
     assert "check" in disagreement
     assert "partial" in disagreement
     assert body["meta"]["sources"][0]["kind"] == "local-artifact"
+
+
+def test_api_gate_no_disagreement_when_log_and_status_agree(
+    sandbox_repo: Path, interrupted_log: str, client_for: Callable[[Path], TestClient]
+) -> None:
+    _write_status(sandbox_repo, "**PASS**")
+    _write_log(sandbox_repo, interrupted_log)
+    data = client_for(sandbox_repo).get("/api/v1/gate/local-log").json()["data"]
+    assert data["status_disagreements"] == []
 
 
 def test_api_gate_completed_log_with_valid_report(

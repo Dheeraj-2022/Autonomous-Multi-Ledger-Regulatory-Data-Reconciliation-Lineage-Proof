@@ -25,25 +25,19 @@ def test_api_status_parses_the_real_status_md(repo_root: Path) -> None:
         "golden validate",
         "golden rebuild",
     ]
-    assert [s.state for s in report.steps] == [
-        "passed",
-        "passed",
-        "partial",
-        "passed",
-        "passed",
-        "not-run",
-        "passed",
-        "passed",
-    ]
+    # The 2026-12-21 working-copy run passed all 8 steps; the exit gate stays pending until
+    # the clean-clone run, and the parser must still say so.
+    assert [s.state for s in report.steps] == ["passed"] * 8
     assert report.exit_gate == "pending"
-    assert "pending" in report.layer_state
+    assert "clean-clone run pending" in report.layer_state
     assert report.evidence_context is not None
-    assert "2026-12-18/19" in report.evidence_context
+    assert "2026-12-21" in report.evidence_context
     assert report.to_close is not None
     assert "make gate-L00" in report.to_close
-    assert len(report.known_gaps) == 5
+    assert "clean clone" in report.to_close
+    assert len(report.known_gaps) == 7
     assert report.known_gaps[0].title.startswith("Golden v1 has no DENY verdict")
-    assert report.counts == {"passed": 6, "partial": 1, "not-run": 1, "unrecognized": 0}
+    assert report.counts == {"passed": 8, "partial": 0, "not-run": 0, "unrecognized": 0}
 
 
 def _status_with(row: str) -> str:

@@ -79,7 +79,7 @@ def test_api_run_detail_quotes_status_for_the_verified_directory(
     assert quote["source"] == "docs/STATUS.md"
     assert quote["step"]["index"] == 4
     assert quote["step"]["state"] == "passed"
-    assert "2026-12-18/19" in quote["evidence_context"]
+    assert "2026-12-21" in quote["evidence_context"]
     assert "not re-verified" in quote["note"]
 
 
