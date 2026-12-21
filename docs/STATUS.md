@@ -69,8 +69,9 @@ steps, exit 0, total ≈ 16.7 min. Report: `out/gates/L00-report.json` (`gate-re
    20K rows PASS; generate peak RSS stays flat (68,788,224 B at 20K). **`lp-verify` does not
    scale to 10M on standard hardware as built.** Its oracle holds the whole dataset in memory:
    127,213,568 B at 20K and 384,012,288 B at 100K, about 3.2 KB per row, so roughly 32 GB at
-   10M. Whether to stream the oracle, use a larger runner, or limit the verify claim is the
-   owner's decision (plan D2).
+   10M. **Decided (ADR-0007, 2026-12-21):** L00 claims the generator to 10M rows, and oracle
+   verification only up to the largest size a CI scale report shows passing. A streaming oracle
+   is follow-up work, not L00.
 3. **CI has never run.** Nothing has been pushed yet (plan D7/R12), so every CI job,
    including the gate-L00 job, is unproven on GitHub runners.
 4. **Done: the final whole-branch review (plan A11), 2026-12-19.** Four confirmed findings

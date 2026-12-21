@@ -221,5 +221,8 @@ out/scale/smoke --report out/scale/L00-scale-20000.json"` gave PASS: generate 9,
 9,640 ms / 68,460,544 B. The Linux RSS path was exercised in a `python:3.12-slim` container
 (89,985,024 B peak for a 64 MiB allocation).
 
+**D2 decided (owner, 2026-12-21):** limit the verify claim to what CI measures, recorded in
+[ADR-0007](../adr/0007-l00-scale-claims.md). The repository is public, so runners have 16 GB.
+
 **Still open:** the CI runs themselves. They need a push (D6), and then their reports replace
 the extrapolations above in STATUS.md.
