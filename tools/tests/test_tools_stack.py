@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import stack
+from tools import check_compose, stack
 from tools.stack import ServiceState, evaluate, parse_ps, wait_until_healthy
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -281,6 +281,50 @@ def test_main_pull_and_down(mini_root: Path) -> None:
     fake = FakeDocker()
     assert stack.main(["down", "--volumes"], root=mini_root, runner=fake) == 0
     assert subcommands(fake) == [["down", "--remove-orphans", "--volumes"]]
+
+
+BASE_A = "busybox:1.38.0-musl@sha256:" + "a" * 64
+BASE_B = "otel/collector:0.1.0@sha256:" + "b" * 64
+
+
+@pytest.fixture
+def build_root(mini_root: Path) -> Path:
+    """mini_root plus a buildable service whose Dockerfile has two external FROMs."""
+    compose_dir = mini_root / "infra" / "compose"
+    with (compose_dir / "docker-compose.yml").open("a", encoding="utf-8") as compose:
+        compose.write("  otel:\n    build: ./otel\n")
+    (compose_dir / "otel").mkdir()
+    (compose_dir / "otel" / "Dockerfile").write_text(
+        f"FROM {BASE_A} AS probe\nFROM {BASE_B}\nCOPY --from=probe /bin/busybox /probe/busybox\n",
+        encoding="utf-8",
+    )
+    return mini_root
+
+
+def test_main_pull_puts_every_build_base_in_the_image_store(build_root: Path) -> None:
+    """CI regression (2026-12-20): `compose build --pull` leaves Dockerfile bases in
+    BuildKit's cache only, so gate step 0 found them missing. Pull each one explicitly."""
+    fake = FakeDocker()
+    assert stack.main(["pull"], root=build_root, runner=fake) == 0
+    compose_pull, base_a, base_b, compose_build = fake.calls
+    assert compose_pull[-2:] == ["pull", "--ignore-buildable"]
+    assert base_a == ["docker", "pull", BASE_A]
+    assert base_b == ["docker", "pull", BASE_B]
+    assert compose_build[-2:] == ["build", "--pull"]
+
+
+def test_main_pull_stops_when_a_base_pull_fails(build_root: Path) -> None:
+    fake = FakeDocker(fail_on=BASE_A)
+    assert stack.main(["pull"], root=build_root, runner=fake) == 1
+    assert fake.calls[-1] == ["docker", "pull", BASE_A]
+
+
+def test_build_bases_of_the_real_stack_are_pinned_and_checked_by_the_gate() -> None:
+    compose = stack.ROOT / "infra" / "compose" / "docker-compose.yml"
+    bases = check_compose.build_bases(compose)
+    assert bases, "the stack builds no image: the regression test would be vacuous"
+    assert all("@sha256:" in ref for ref in bases)
+    assert set(bases) <= set(check_compose.pinned_images(compose))
 
 
 def test_main_pull_stops_at_first_failure(mini_root: Path) -> None:

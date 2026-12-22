@@ -82,6 +82,21 @@ def pinned_images(path: Path) -> list[str]:
     return list(dict.fromkeys(images))
 
 
+def build_bases(path: Path) -> list[str]:
+    """The external FROM images of every buildable service, in order, without repeats.
+
+    `make pull` pulls these explicitly: `compose build --pull` may keep them only in
+    BuildKit's cache, and gate-L00 step 0 checks the local image store.
+    """
+    compose = load_compose(path)
+    bases: list[str] = []
+    for service in compose.get("services", {}).values():
+        if "build" in service:
+            dockerfile = _dockerfile_path(service["build"], path.parent)
+            bases += [ref for ref, _ in _external_froms(dockerfile.read_text("utf-8"))]
+    return list(dict.fromkeys(bases))
+
+
 def _check_service(service: Mapping[str, Any], base_dir: Path) -> Iterator[str]:
     yield from _check_image(service, base_dir)
     yield from _check_lifecycle(service)
