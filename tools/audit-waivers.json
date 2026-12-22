@@ -1,0 +1,13 @@
+{
+  "schema": "audit-waivers.v1",
+  "waivers": [
+    {
+      "id": "CVE-2026-137940",
+      "package": "pillow",
+      "version": "13.0.0",
+      "reason": "GHSA-rr9w-vmjp-9cg9: ImageMath integer divide/modulo on INT32_MIN / -1 raises SIGFPE. No fixed pillow release exists (13.0.0 is the latest). pillow is used only by ledgerproof-testing's chaos generator (scanned-PDF evidence), which draws images it creates itself and never imports ImageMath; tools/tests/test_tools_audit.py::test_no_source_uses_pil_imagemath enforces that. Remove this waiver when pillow ships a fix.",
+      "approved": "2026-12-22",
+      "expires": "2027-01-31"
+    }
+  ]
+}
