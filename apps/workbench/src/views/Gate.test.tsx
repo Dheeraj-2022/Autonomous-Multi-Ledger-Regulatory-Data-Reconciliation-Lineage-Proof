@@ -32,6 +32,42 @@ describe("Gate & audit", () => {
     expect(screen.queryByText(/exit gate: passed/i)).toBeNull();
   });
 
+  it("quotes STATUS's layer state instead of asserting on its own whether the gate ran", async () => {
+    const status = { ...data.status(), layer_state: "Built; `make gate-L00` PASS from the working copy; clean-clone run pending" };
+    const { client } = fakeClient({
+      "/status": ok(status),
+      "/gate/local-log": ok(data.gateLog()),
+      "/configs": ok(data.configs()),
+      "/golden": ok(data.goldenSummary()),
+      "/runs": ok(data.runs()),
+    });
+    renderWith(client, <GateView route={parseRoute("#/gate")} />);
+    expect(await screen.findByText(/STATUS\.md records L00 as:.*clean-clone run pending/)).toBeTruthy();
+    expect(screen.queryByText(/has not run to completion/)).toBeNull();
+    expect(screen.getAllByText("Exit gate pending").length).toBeGreaterThan(0);
+  });
+
+  it("titles the gate callout from the API's exit_gate, never a hard-coded 'pending'", async () => {
+    const status = {
+      ...data.status(),
+      layer_state: "Built; `make gate-L00` PASS from a clean clone; L00 exit gate closed",
+      exit_gate: "unrecognized" as const,
+      to_close: null,
+    };
+    const { client } = fakeClient({
+      "/status": ok(status),
+      "/gate/local-log": ok(data.gateLog()),
+      "/configs": ok(data.configs()),
+      "/golden": ok(data.goldenSummary()),
+      "/runs": ok(data.runs()),
+    });
+    renderWith(client, <GateView route={parseRoute("#/gate")} />);
+    expect(await screen.findByText(/^L00 exit gate: state unrecognized/)).toBeTruthy();
+    expect(screen.queryByText(/^L00 exit gate: pending/)).toBeNull();
+    expect(screen.getAllByText("Exit gate state unrecognized").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/exit gate: passed/i)).toBeNull();
+  });
+
   it("states plainly that no audit hash chain exists in L00", async () => {
     const { client } = gateClient();
     renderWith(client, <GateView route={parseRoute("#/gate")} />);

@@ -175,6 +175,123 @@ def test_ci_runs_no_inline_secrets_or_curl_pipes(workflow: dict[str, Any]) -> No
         assert not re.search(r"curl[^|]*\|\s*(ba)?sh", line), line
 
 
+# ---------------------------------------------------------------- scale.yml (L00 scale plan D3)
+
+SCALE_WORKFLOW = ROOT / ".github" / "workflows" / "scale.yml"
+SCALE_JOBS = {"scale-1m", "scale-10m"}
+
+
+@pytest.fixture(scope="module")
+def scale() -> dict[str, Any]:
+    loaded = yaml.safe_load(SCALE_WORKFLOW.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return {("on" if key is True else str(key)): value for key, value in loaded.items()}
+
+
+def scale_lines(job: dict[str, Any]) -> list[str]:
+    return [step["run"] for step in steps(job) if "run" in step]
+
+
+def scale_runs(job: dict[str, Any]) -> list[str]:
+    return [line for line in scale_lines(job) if line.startswith("make scale-L00 ")]
+
+
+def test_scale_actions_pinned_by_sha() -> None:
+    lines = SCALE_WORKFLOW.read_text(encoding="utf-8").splitlines()
+    uses = [m for m in (_USES.match(line) for line in lines) if m]
+    assert uses, "scale.yml uses no actions: the pin check would pass vacuously"
+    for match in uses:
+        assert _PINNED.match(match["ref"]), f"{match['ref']} is not pinned to a commit SHA"
+        assert _VERSION_COMMENT.match(match["comment"]), match["ref"]
+
+
+def test_scale_token_is_read_only(scale: dict[str, Any]) -> None:
+    assert scale["permissions"] == {"contents": "read"}
+    for name, job in jobs(scale).items():
+        assert "permissions" not in job, f"job {name} must not widen the token"
+
+
+def test_scale_triggers(scale: dict[str, Any]) -> None:
+    triggers = scale["on"]
+    assert set(triggers) == {"pull_request", "workflow_dispatch", "schedule"}
+    [cron] = triggers["schedule"]
+    assert len(cron["cron"].split()) == 5
+
+
+def test_scale_1m_runs_on_prs_and_10m_never_does(scale: dict[str, Any]) -> None:
+    assert set(jobs(scale)) == SCALE_JOBS
+    assert jobs(scale)["scale-1m"]["if"] == "github.event_name != 'schedule'"
+    assert jobs(scale)["scale-10m"]["if"] == "github.event_name != 'pull_request'"
+
+
+def test_scale_jobs_have_timeouts_and_pinned_runners(scale: dict[str, Any]) -> None:
+    limits = {"scale-1m": 90, "scale-10m": 300}
+    for name, job in jobs(scale).items():
+        assert 0 < job["timeout-minutes"] <= limits[name], name
+        assert job["runs-on"] == "ubuntu-24.04", name
+
+
+def test_scale_checkouts_never_persist_credentials(scale: dict[str, Any]) -> None:
+    for name, job in jobs(scale).items():
+        [checkout] = [s for s in steps(job) if s.get("uses", "").startswith("actions/checkout@")]
+        assert checkout["with"]["persist-credentials"] is False, name
+
+
+def test_scale_uploads_every_report_always(scale: dict[str, Any]) -> None:
+    for name, job in jobs(scale).items():
+        [upload] = [
+            s for s in steps(job) if s.get("uses", "").startswith("actions/upload-artifact@")
+        ]
+        assert upload["if"] == "always()", name
+        assert upload["with"]["path"] == "out/scale/*.json", name
+        assert upload["with"]["if-no-files-found"] == "error", name
+        for line in scale_runs(job):
+            assert "--report out/scale/" in line, line
+
+
+def test_scale_1m_job_proves_generate_verify_determinism_and_slow_tests(
+    scale: dict[str, Any],
+) -> None:
+    job = jobs(scale)["scale-1m"]
+    assert "make test-slow" in scale_lines(job)
+    [one_million] = [line for line in scale_runs(job) if "--rows 1000000 " in line]
+    assert "--verify" in one_million
+    assert "--determinism" in one_million
+
+
+def test_scale_10m_job_generates_against_a_1m_baseline_without_verify(
+    scale: dict[str, Any],
+) -> None:
+    """Plan D2: lp-verify at 10M waits for the owner's decision, so it is not run."""
+    job = jobs(scale)["scale-10m"]
+    [ten_million] = [line for line in scale_runs(job) if "--rows 10000000 " in line]
+    assert "--baseline-rows 1000000" in ten_million
+    assert "--verify" not in ten_million
+    for run in [s for s in steps(job) if s.get("run", "").startswith("make scale-L00 ")]:
+        assert run["if"] == "${{ !cancelled() }}", run["run"]
+
+
+def test_scale_make_targets_exist(scale: dict[str, Any]) -> None:
+    documented = {name for name, _ in make_help.targets(ROOT / "Makefile")}
+    used = {
+        line.split()[1]
+        for job in jobs(scale).values()
+        for line in scale_lines(job)
+        if line.startswith("make ")
+    }
+    assert used == {"test-slow", "scale-L00"}
+    assert used <= documented
+
+
+def test_scale_runs_no_inline_secrets_or_curl_pipes(scale: dict[str, Any]) -> None:
+    text = SCALE_WORKFLOW.read_text(encoding="utf-8")
+    assert not [e for e in _EXPRESSION.findall(text) if "secrets." in e]
+    assert "pull_request_target" not in text
+    for job in jobs(scale).values():
+        for line in scale_lines(job):
+            assert not re.search(r"curl[^|]*\|\s*(ba)?sh", line), line
+
+
 def test_ci_test_job_uses_the_ci_hypothesis_profile(workflow: dict[str, Any]) -> None:
     """A11 review: conftest's 1,000-example `ci` profile was never selected on CI."""
     job = workflow["jobs"]["test"]

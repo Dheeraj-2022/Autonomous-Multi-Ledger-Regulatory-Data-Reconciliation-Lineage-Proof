@@ -1,0 +1,78 @@
+# L00 scale proof (docs/plans/L00-scale-plan.md, D3). Heavy runs live here, never on a laptop.
+#
+# - scale-1m: every pull request (and on demand). `make test-slow` (the 1M tracemalloc test
+#   and the 100K oracle timing test), then generate + verify + determinism at 1M rows.
+# - scale-10m: weekly and on demand. 10M rows against a 1M baseline (bounded RSS, roughly
+#   linear time), then lp-verify at 2M to measure the oracle's memory per row. lp-verify at
+#   10M waits for the owner's plan-D2 decision; the 20K and 100K measurements put it near
+#   32 GB, more than a standard runner has.
+# - Same security properties as ci.yml (tools/tests/test_tools_ci.py checks both): actions
+#   pinned to a full SHA, read-only token, no secrets, no persisted credentials, pinned runner.
+name: scale
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scale-1m:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - run: uv sync --all-packages --frozen
+      - name: Runner (recorded in each report as well)
+        run: nproc && free -b && df -B1 .
+      - run: make test-slow
+      - name: 1M rows, generate + verify + determinism
+        run: make scale-L00 SCALE_ARGS="--rows 1000000 --verify --determinism --out out/scale/1m --report out/scale/L00-scale-1000000.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: L00-scale-1m
+          path: out/scale/*.json
+          if-no-files-found: error
+
+  scale-10m:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          require-checksums: "true"
+      - run: uv sync --all-packages --frozen
+      - name: Runner (recorded in each report as well)
+        run: nproc && free -b && df -B1 .
+      - name: 10M rows against a 1M baseline (bounded RSS, roughly linear time)
+        if: ${{ !cancelled() }}
+        run: make scale-L00 SCALE_ARGS="--rows 10000000 --baseline-rows 1000000 --out out/scale/10m --report out/scale/L00-scale-10000000.json"
+      - name: 2M rows with lp-verify (oracle memory per row, plan D2)
+        if: ${{ !cancelled() }}
+        run: make scale-L00 SCALE_ARGS="--rows 2000000 --verify --out out/scale/2m --report out/scale/L00-scale-2000000.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: L00-scale-10m
+          path: out/scale/*.json
+          if-no-files-found: error

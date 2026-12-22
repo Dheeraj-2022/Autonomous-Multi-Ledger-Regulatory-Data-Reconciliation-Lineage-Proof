@@ -166,10 +166,13 @@ def main(
         return runner(compose_argv(root, *cmd), capture=capture)
 
     if args.command == "pull":
-        for cmd in (("pull", "--ignore-buildable"), ("build", "--pull")):
-            if compose(*cmd).returncode != 0:
+        if compose("pull", "--ignore-buildable").returncode != 0:
+            return 1
+        # Into the image store, not just BuildKit's cache: gate-L00 step 0 inspects them.
+        for base in check_compose.build_bases(root / COMPOSE_DIR / "docker-compose.yml"):
+            if runner(["docker", "pull", base], capture=False).returncode != 0:
                 return 1
-        return 0
+        return 0 if compose("build", "--pull").returncode == 0 else 1
     if args.command == "down":
         extra = ("--volumes",) if args.volumes else ()
         return compose("down", "--remove-orphans", *extra).returncode

@@ -30,7 +30,7 @@ function Groups(props: { status: StatusReport }): JSX.Element {
         <ExitGatePill exitGate={props.status.exit_gate} />
       </dt>
       <dd>
-        <code>make gate-L00</code> has not run to completion. STATUS.md is the authority; this page never reports the gate passed.
+        STATUS.md records L00 as: <Md text={props.status.layer_state} />. STATUS.md is the authority; this page never reports the exit gate passed.
       </dd>
     </dl>
   );
@@ -272,7 +272,11 @@ export function GateView(props: { route: Route }): JSX.Element {
       <Load resource={res} label="gate evidence">
         {([status, log, configs, golden, runs], meta) => (
           <>
-            <Callout tone="pending" title={`L00 exit gate: pending (${stepTally(status.steps)})`} role="status">
+            <Callout
+              tone={status.exit_gate === "pending" ? "pending" : "info"}
+              title={`L00 exit gate: ${status.exit_gate === "pending" ? "pending" : "state unrecognized"} (${stepTally(status.steps)})`}
+              role="status"
+            >
               {status.to_close !== null && (
                 <p>
                   <Md text={status.to_close} capitalize />

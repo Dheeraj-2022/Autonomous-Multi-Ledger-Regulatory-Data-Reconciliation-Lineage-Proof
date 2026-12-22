@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scale-report.v1",
+  "title": "L00 scale proof report (docs/plans/L00-scale-plan.md section 3)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "head",
+    "runner",
+    "rows",
+    "baseline_rows",
+    "config",
+    "budgets",
+    "steps",
+    "result",
+    "failed_checks"
+  ],
+  "properties": {
+    "schema_version": { "const": "scale-report.v1" },
+    "head": { "type": "string" },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "cpu_count", "mem_total_bytes", "disk_free_bytes"],
+      "properties": {
+        "os": { "type": "string" },
+        "cpu_count": { "type": "integer", "minimum": 0 },
+        "mem_total_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "disk_free_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "rows": { "type": "integer", "minimum": 1 },
+    "baseline_rows": { "type": ["integer", "null"], "minimum": 1 },
+    "config": { "type": "string" },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generate_peak_rss_bytes", "time_slack"],
+      "properties": {
+        "generate_peak_rss_bytes": { "type": "integer", "minimum": 1 },
+        "time_slack": { "type": "string", "pattern": "^[0-9]+(/[0-9]+)?$" }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "argv",
+          "exit_code",
+          "elapsed_ms",
+          "peak_rss_bytes",
+          "passed",
+          "detail",
+          "numbers"
+        ],
+        "properties": {
+          "name": { "enum": ["baseline", "generate", "verify", "determinism"] },
+          "argv": { "type": "array", "items": { "type": "string" } },
+          "exit_code": { "type": "integer" },
+          "elapsed_ms": { "type": "integer", "minimum": 0 },
+          "peak_rss_bytes": { "type": ["integer", "null"], "minimum": 0 },
+          "passed": { "type": "boolean" },
+          "detail": { "type": "string" },
+          "numbers": {
+            "type": "object",
+            "additionalProperties": { "type": ["integer", "string"] }
+          }
+        }
+      }
+    },
+    "result": { "enum": ["PASS", "FAIL"] },
+    "failed_checks": { "type": "array", "items": { "type": "string" } }
+  }
+}

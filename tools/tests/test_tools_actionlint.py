@@ -37,7 +37,8 @@ def test_docker_argv_is_pinned_offline_readonly_and_explicit() -> None:
 
 
 def test_workflow_files_lists_yaml_and_refuses_none(tmp_path: Path) -> None:
-    assert [f.name for f in actionlint.workflow_files(ROOT)] == ["ci.yml"]
+    # Every workflow, sorted: ci.yml and the L00 scale proof's scale.yml.
+    assert [f.name for f in actionlint.workflow_files(ROOT)] == ["ci.yml", "scale.yml"]
     with pytest.raises(ValueError, match="no workflow files"):
         actionlint.workflow_files(tmp_path)
 
