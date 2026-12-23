@@ -52,7 +52,7 @@ test-integration-L01: ## Layer 01 tests that need the L01 stack
 	$(UV) pytest -m integration_l01
 
 test-slow: ## long-running scale tests (not part of check)
-	$(UV) pytest -m slow
+	$(UV) pytest -m "slow and not integration_l01"
 
 check: lint typecheck test test-integration ## everything required for "done" (needs `make up`)
 

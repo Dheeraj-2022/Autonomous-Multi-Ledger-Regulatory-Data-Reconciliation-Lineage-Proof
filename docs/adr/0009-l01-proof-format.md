@@ -28,6 +28,9 @@ change once a snapshot is signed, so the format is hard to reverse.
 `0 <= scale <= 38`. The scale is its own field, so `1.10` stays distinct from `1.1` without any
 change to `lp-c14n/1`. Parquet holds `DECIMAL(38,0)` plus a scale column, never a wider decimal.
 
+For a SQL source, `scale` is the column's declared scale, or 0 if that is negative. If none is
+declared, it is the number of decimals returned.
+
 ### `raw-frame/1` (SQL records)
 
 SQL drivers do not expose wire bytes, so the original bytes of a record are its column values

@@ -309,5 +309,5 @@ def test_l01_stack_tests_are_selected_only_by_their_own_target() -> None:
         "not integration and not slow and not integration_l01",
         "integration",
         "integration_l01",
-        "slow",
+        "slow and not integration_l01",
     ]

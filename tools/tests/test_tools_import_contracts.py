@@ -293,6 +293,16 @@ def _assert_broken(proc: subprocess.CompletedProcess[str], chain: str) -> None:
         ("ingestion.store.leak", "oracledb"),
         ("ingestion.connectors.leak", "boto3"),
         ("ingestion.connectors.leak", "botocore"),
+        # drivers L01 does not use have no allowed home at all
+        ("ingestion.capture.leak", "psycopg2"),
+        ("ingestion.store.leak", "psycopg2"),
+        ("ingestion.store.leak", "psycopg_pool"),
+        ("ingestion.connectors.leak", "psycopg_pool"),
+        ("ingestion.connectors.leak", "asyncpg"),
+        ("ingestion.store.leak", "sqlalchemy"),
+        ("ingestion.connectors.leak", "sqlalchemy"),
+        ("ingestion.store.leak", "minio"),
+        ("ingestion.proof.leak", "minio"),
     ],
 )
 def test_l01_driver_isolation_bites(tmp_path: Path, module: str, driver: str) -> None:

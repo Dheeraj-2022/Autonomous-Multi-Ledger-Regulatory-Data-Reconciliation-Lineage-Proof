@@ -172,11 +172,17 @@ name = L01: drivers only in ingestion.connectors (oracledb, psycopg) and ingesti
 type = forbidden
 source_modules =
     ledgerproof.ingestion
+; The last five have no ignore line below: L01 does not use them, so no module may import them.
 forbidden_modules =
     oracledb
     psycopg
     boto3
     botocore
+    psycopg2
+    psycopg_pool
+    asyncpg
+    sqlalchemy
+    minio
 ; An ignored line is a driver's one allowed home. `**` does not match the package itself.
 ignore_imports =
     ledgerproof.ingestion.connectors -> oracledb
