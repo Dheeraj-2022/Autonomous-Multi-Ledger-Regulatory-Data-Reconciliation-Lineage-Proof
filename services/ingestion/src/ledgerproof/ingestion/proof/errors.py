@@ -9,6 +9,7 @@ from enum import StrEnum
 class ProofReason(StrEnum):
     """Every reason an input is refused. No free text, so a value cannot slip into a message."""
 
+    ARGUMENT_TYPE = "argument has the wrong type"
     BATCH_KEY_LENGTH = "batch key is not 32 bytes"
     CLOSE_EPOCH_RANGE = "close_epoch is out of range"
     FINGERPRINT = "schema fingerprint is malformed"

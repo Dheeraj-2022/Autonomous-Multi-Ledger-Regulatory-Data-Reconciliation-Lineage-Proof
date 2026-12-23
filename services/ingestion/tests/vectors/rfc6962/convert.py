@@ -11,9 +11,24 @@ import base64
 import json
 import re
 import sys
-from pathlib import Path
+from collections.abc import Iterable
+from pathlib import Path, PurePath
+from typing import TypeVar
 
 COMMIT = "6287513ca898db91fa5e4b151c7a4622714dac2c"
+# No PEP 695 syntax: the pinned semgrep cannot parse it.
+PathT = TypeVar("PathT", bound=PurePath)
+
+
+def probe_order(paths: Iterable[PathT], repository: PurePath) -> list[PathT]:  # noqa: UP047
+    """By relative path, folder by folder, ignoring case: the same on every platform.
+
+    Sorting ``Path`` objects ignores case on Windows but not on Linux, and the upstream names
+    mix case.
+    """
+    return sorted(
+        paths, key=lambda path: path.relative_to(repository).as_posix().lower().split("/")
+    )
 
 
 def _hex_literals(source: str, function: str) -> list[str]:
@@ -41,7 +56,7 @@ def _probe(path: Path, repository: Path) -> dict[str, object]:
 
 def main(repository: Path, output: Path) -> None:
     constants = (repository / "testonly" / "constants.go").read_text(encoding="utf-8")
-    probes = sorted((repository / "testdata" / "inclusion").rglob("*.json"))
+    probes = probe_order((repository / "testdata" / "inclusion").rglob("*.json"), repository)
     document = {
         "source": "https://github.com/transparency-dev/merkle",
         "commit": COMMIT,

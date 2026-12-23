@@ -44,7 +44,7 @@ def inclusion_path(leaf_hashes: Sequence[bytes], index: int) -> list[bytes]:
 
 
 def verify_inclusion(
-    leaf_hash: bytes, index: int, size: int, path: Sequence[bytes], root: bytes
+    leaf_hash: bytes, index: int, size: int, path: list[bytes] | tuple[bytes, ...], root: bytes
 ) -> bool:
     """RFC 9162 section 2.1.3.2. Anything wrong or malformed is ``False``, never an error.
 
@@ -55,7 +55,7 @@ def verify_inclusion(
     if type(index) is not int or type(size) is not int or not 0 <= index < size:
         return False
     given: object = path
-    if not isinstance(given, Sequence) or isinstance(given, str | bytes):
+    if not isinstance(given, list | tuple):
         return False
     nodes = [_as_hash(node) for node in (leaf_hash, root, *path)]
     hashes = [node for node in nodes if node is not None]
@@ -80,7 +80,10 @@ def _as_hash(value: object) -> bytes | None:
     """The 32 bytes of a byte buffer, or ``None``. Length is counted in bytes, not elements."""
     if not isinstance(value, bytes | bytearray | memoryview):
         return None
-    view = memoryview(value)
+    try:
+        view = memoryview(value)
+    except ValueError:  # a released memoryview
+        return None
     return view.tobytes() if view.nbytes == _HASH_BYTES else None
 
 

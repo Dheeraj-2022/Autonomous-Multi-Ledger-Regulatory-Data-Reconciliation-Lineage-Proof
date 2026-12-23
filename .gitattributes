@@ -10,4 +10,5 @@
 *.mt940 binary
 evals/golden/v*/** binary
 libs/core/tests/vectors/** binary
-services/ingestion/tests/vectors/** binary
+services/ingestion/tests/vectors/**/*.json binary
+services/ingestion/tests/vectors/rfc6962/LICENSE binary

@@ -96,6 +96,9 @@ def leaf_entry(salt: bytes, pos: int, native_key: bytes, schema: str, raw: bytes
     """
     _require_32(salt, ProofReason.SALT_LENGTH)
     _require_position(pos)
+    _require_type(native_key, bytes)
+    _require_type(raw, bytes)
+    _require_type(schema, str)
     if _FINGERPRINT.fullmatch(schema) is None:
         raise ProofError(ProofReason.FINGERPRINT)
     return canonical_bytes(
@@ -113,11 +116,19 @@ def _mac(key: bytes, message: bytes) -> bytes:
     return hmac.digest(key, message, "sha256")
 
 
+def _require_type(value: object, expected: type) -> None:
+    """Exact types only: ``True`` is not a position and a ``bytearray`` is not ``bytes``."""
+    if type(value) is not expected:
+        raise ProofError(ProofReason.ARGUMENT_TYPE)
+
+
 def _require_32(value: bytes, reason: ProofReason) -> None:
+    _require_type(value, bytes)
     if len(value) != _KEY_BYTES:
         raise ProofError(reason)
 
 
 def _require_position(pos: int) -> None:
-    if isinstance(pos, bool) or not 0 <= pos <= _MAX_POSITION:
+    _require_type(pos, int)
+    if not 0 <= pos <= _MAX_POSITION:
         raise ProofError(ProofReason.POSITION)

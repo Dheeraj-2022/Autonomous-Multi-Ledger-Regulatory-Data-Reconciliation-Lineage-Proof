@@ -9,9 +9,11 @@
 - `rfc6962_ct.json` is a converted copy, not the original files. `convert.py` makes it:
   `LeafInputs`, `EmptyRootHash` and `RootHashes` from `testonly/constants.go`, and every probe under
   `testdata/inclusion/`. Go hex literals and base64 fields become lowercase hex, field names are
-  renamed and `wantErr` is inverted to `valid`. No value is changed.
+  renamed and `wantErr` is inverted to `valid`. No value is changed. Probes are in
+  case-insensitive order of their relative path, folder by folder, on every platform.
 
 To re-derive it, check out the commit above and run
 `uv run --frozen python -I convert.py <checkout> rfc6962_ct.json`.
 
-These files are marked `binary` in `.gitattributes`: they must stay byte-exact.
+`.gitattributes` marks the JSON vectors and `LICENSE` as `binary`: they must stay byte-exact. The
+scripts and this notice follow the repository's text rule.

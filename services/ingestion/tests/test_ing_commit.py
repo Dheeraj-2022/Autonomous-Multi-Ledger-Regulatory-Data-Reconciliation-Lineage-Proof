@@ -7,6 +7,7 @@ import hmac
 import json
 import pickle
 import traceback
+from collections.abc import Callable
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from pathlib import Path
@@ -190,7 +191,39 @@ def test_keys_of_the_wrong_length_are_refused(length: int) -> None:
         batch_salt_message(bytes(length))
 
 
-@pytest.mark.parametrize("pos", [-1, 2**53, 2**64, True, False])
+# One call for each parameter that must be ``bytes``, with every other argument good.
+BYTES_ARGUMENTS: dict[str, Callable[[bytes], bytes]] = {
+    "k_batch": lambda bad: record_salt(bad, 0),
+    "batch_key": batch_salt_message,
+    "salt": lambda bad: leaf_entry(bad, 0, b"k", SCHEMA, b"r"),
+    "native_key": lambda bad: leaf_entry(bytes(32), 0, bad, SCHEMA, b"r"),
+    "raw": lambda bad: leaf_entry(bytes(32), 0, b"k", SCHEMA, bad),
+}
+
+
+@pytest.mark.parametrize("bad", [None, 1.0, True, "0" * 32, bytearray(32)])
+@pytest.mark.parametrize("name", BYTES_ARGUMENTS)
+def test_argument_that_is_not_bytes_is_refused(name: str, bad: object) -> None:
+    call = BYTES_ARGUMENTS[name]
+    with pytest.raises(ProofError, match=r"^argument has the wrong type$"):
+        call(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("pos", [None, 1.0, True, False, "0", b"0"])
+def test_position_that_is_not_an_int_is_refused(pos: object) -> None:
+    with pytest.raises(ProofError, match=r"^argument has the wrong type$"):
+        record_salt(K_BATCH, pos)  # type: ignore[arg-type]
+    with pytest.raises(ProofError, match=r"^argument has the wrong type$"):
+        leaf_entry(bytes(32), pos, b"k", SCHEMA, b"r")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("schema", [None, 1.0, True, SCHEMA.encode(), bytearray(SCHEMA.encode())])
+def test_schema_that_is_not_a_str_is_refused(schema: object) -> None:
+    with pytest.raises(ProofError, match=r"^argument has the wrong type$"):
+        leaf_entry(bytes(32), 0, b"k", schema, b"r")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("pos", [-1, 2**53, 2**64])
 def test_position_is_refused(pos: int) -> None:
     with pytest.raises(ProofError, match=r"^position is out of range$"):
         record_salt(K_BATCH, pos)

@@ -254,6 +254,35 @@ def test_path_that_is_not_a_list_is_false(path: object) -> None:
     assert _verify_untyped(path=path, size=1, root=leaf_hash(b"a")) is False
 
 
+def _released() -> memoryview:
+    view = memoryview(bytes(32))
+    view.release()
+    return view
+
+
+def test_released_buffer_is_false() -> None:
+    assert _verify_untyped(leaf_hash=_released()) is False
+    assert _verify_untyped(path=[_released()]) is False
+    assert _verify_untyped(root=_released()) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        (node for node in [leaf_hash(b"b")]),
+        memoryview(leaf_hash(b"b")).cast("B", shape=[1, 32]),
+        range(1),
+    ],
+    ids=["generator", "2-D memoryview", "range"],
+)
+def test_path_of_another_kind_is_false(path: object) -> None:
+    assert _verify_untyped(path=path) is False
+
+
+def test_path_may_be_a_tuple() -> None:
+    assert _verify_untyped(path=(leaf_hash(b"b"),)) is True
+
+
 @pytest.mark.parametrize(("count", "index"), [(0, 0), (3, -1), (3, 3)])
 def test_no_path_for_a_leaf_that_is_not_there(count: int, index: int) -> None:
     with pytest.raises(ProofError, match=r"^leaf index is outside the tree$"):
