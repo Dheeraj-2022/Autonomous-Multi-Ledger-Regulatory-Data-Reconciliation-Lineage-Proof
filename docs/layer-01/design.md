@@ -68,7 +68,7 @@ The owner's condition is to use Rust only where it helps and runs faster than Py
 | `lpi-contract` | `ingestion/contract/` | Schema contracts, drift rules, profile checks, PII classes |
 | `lpi-decode` | `ingestion/decode/`, later `services/ingestion/record-core/` (Rust) | Copybook, packed and zoned decimal, EBCDIC, delimited; the sandboxed decoder |
 | `lpi-connector`, `lpi-conformance`, `lpi-host` | `ingestion/connector/` | `SourceConnector` protocol, source limits, shared test suite, isolated driver process |
-| `lpi-conn-*` | `ingestion/connectors/` | Oracle, file, Snowflake, Fusion, SAP, Db2, Graph |
+| `lpi-conn-*` | `ingestion/connectors/` | PostgreSQL (Phase 1), Oracle, file, Snowflake, Fusion, SAP, Db2, Graph |
 | `lpi-store` | `ingestion/store/` | Interfaces and adapters: metadata, objects, KMS, secrets, event bus, identity |
 | `lpi-capture` | `ingestion/capture/` | Cuts, chunks, totals, sealing, masking, replay, change detection |
 | `lpi-orchestrator` | `services/workflows`, `ingestion/activities.py` | Temporal workflow, its activities, close detectors, outbox |

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** approved 2026-12-23, Phase 1 in progress. P1, P2, P5 and P6 are accepted. P3 and P4 have no yes, so Task 8 builds the PostgreSQL connector and Task 12 runs only its Step 5.
+**Status:** approved 2026-12-23, Phase 1 in progress. All six decisions are settled: P1, P2, P4, P5 and P6 accepted; for P3 the owner chose PostgreSQL, so Task 8 builds that connector.
 
 **Goal:** Capture each ledger close at one declared cut, prove it is complete and unchanged, and hand Layer 02 a signed, masked snapshot.
 
@@ -20,8 +20,8 @@
 |---|---|---|
 | **P1** | **Rust.** Python everywhere, except that Rust may replace the record core if it passes Task 12: identical output, at least 5 times faster per core, and at least 1.5 times faster for a whole capture. If it fails any of these, Rust is dropped | Accepted. This is my reading of your condition |
 | **P2** | **Existing services.** `lp-api`, the generator and `lp-verify` stay in Python. Layer 01 does not change their speed, and L00's golden data depends on their exact output | Accepted |
-| **P3** | **Oracle Database Free image** for Task 8. You must accept Oracle's licence terms yourself; CI would pull it too | **Not assumed.** Without a clear yes, Task 8 builds the PostgreSQL connector instead. It proves the pipeline, but not an Oracle cut or Oracle numbers |
-| **P4** | **Rust 1.100.1 container** for Task 12 only. Nothing is installed on Windows | **Not assumed.** Without a yes, Task 12 does not run and the Python record core ships |
+| **P3** | **Oracle Database Free image** for Task 8. You must accept Oracle's licence terms yourself; CI would pull it too | **Decided by the owner on 2026-12-23: PostgreSQL, not Oracle.** The Oracle image is not used. Phase 1 therefore proves the pipeline, but not an Oracle cut or Oracle numbers |
+| **P4** | **Rust 1.100.1 container** for Task 12 only. Nothing is installed on Windows | **Approved by the owner on 2026-12-23**, for the Task 12 comparison |
 | **P5** | **Branch** `layer/L01-ingestion`, created from `feat/L00-workbench` (PR #2 is still open), rebased on `main` once that merges. One commit per task. No push without your go-ahead. Your uncommitted change to `docs/STATUS.md` stays out of these commits | Accepted |
 | **P6** | **Later phases.** This plan details Phase 1 fully and fixes the scope, interfaces and tests of Phases 2 to 6. Each later phase gets its own step-level plan, for your approval, using what the previous phase taught us | Accepted |
 
@@ -46,7 +46,7 @@
 - Images are pinned by digest, published ports bind to `127.0.0.1`, and secrets come from `tools/dev_env.py`.
 - Never write to a source. Never mock the thing under test. No `skip` or `xfail`.
 - Coverage: at least 90% on new code; 100% lines and branches on money, hash, proof and totals modules, which join `STRICT_FILES` in `tools/coverage_gate.py`.
-- Test file names are unique across the repo: `test_ing_*.py`. Tests that need the L01 stack carry the marker `integration_l01`, never `integration`, so `make check` and `make gate-L00` never need Oracle.
+- Test file names are unique across the repo: `test_ing_*.py`. Tests that need the L01 stack carry the marker `integration_l01`, never `integration`, so `make check` and `make gate-L00` never need the L01 stack.
 - Commits follow Conventional Commits with **no attribution trailers**.
 - Local datasets stay at 100K rows or fewer. Larger and fuzz runs go to CI. Any command over a minute streams to a log you can watch.
 - Independent checks run in parallel, never fewer of them (section 7).
@@ -57,7 +57,7 @@ Inputs the brief implies but does not list, most likely first. Each has a named 
 
 1. **A closed period with no entries.** Expected: `COMPLETE` with zero records and a defined empty root, not an error or `UNPROVABLE`. Task 9, `test_empty_object_is_complete`.
 2. **A native key that is null or repeated.** Paging by key would skip rows silently. Expected: the object is quarantined with `KEY_NOT_UNIQUE`. Task 8, `test_duplicate_key_is_refused`.
-3. **Amounts with mixed scales in one column**, such as an Oracle `NUMBER` with no declared scale. Expected: totals align scales exactly. Task 9, `test_totals_align_mixed_scales`.
+3. **Amounts with mixed scales in one column**, such as a PostgreSQL `NUMERIC` with no declared scale. Expected: totals align scales exactly. Task 9, `test_totals_align_mixed_scales`.
 4. **Text with trailing spaces, line breaks or undecodable bytes.** Expected: original bytes kept, nothing trimmed or replaced. Task 4, `test_text_is_never_trimmed_or_replaced`.
 5. **The cut expires while a run waits to retry.** Expected: `ABANDONED` and a new run, never rows from two cuts. Task 9, `test_lost_cut_never_mixes_rows`.
 
@@ -69,14 +69,14 @@ Inputs the brief implies but does not list, most likely first. Each has a named 
 config/schemas/snapshot-manifest.v1.schema.json, proof-bundle.v1.schema.json, source-contract.v1.schema.json
 config/sources/sim_gl.v1.yaml                    schema contract for the simulated GL
 docs/adr/0008..0010, docs/contracts/{snapshot-manifest,proof-bundle,raw-frame}.v1.md
-infra/compose/docker-compose.l01.yml             Oracle Free (P3) and the ingest-roles one-shot
-libs/testing/src/ledgerproof/testing/bank_simulator/{model,generate,faults,load_oracle}.py
+infra/compose/docker-compose.l01.yml             ingest roles, buckets and the simulated source database
+libs/testing/src/ledgerproof/testing/bank_simulator/{model,generate,faults,cli,load_postgresql}.py
 services/ingestion/src/ledgerproof/ingestion/
   types.py  states.py  errors.py
   proof/{commit,merkle,manifest,bundle,signing,cli}.py      lpi-verify; imports only ledgerproof.core
   decode/{frames,protocol,reference,worker,client}.py       record core, Python reference
   contract/model.py
-  connector/{base,host,client}.py   connectors/oracle.py
+  connector/{base,host,client,conformance}.py   connectors/{postgresql,postgresql_keeper}.py
   store/{objects,crypto,kms,metadata,migrate}.py   store/migrations/0001_ingest.sql
   capture/{chunks,totals,seal,pipeline}.py
   activities.py
@@ -85,11 +85,11 @@ tools/gates/l01.py   tools/bench_record_core.py
 services/ingestion/record-core/                   Rust, only if Task 12 passes
 ```
 
-New runtime dependencies, each with its reason: `oracledb` 26.2.0 (Oracle's own driver, no client install); `psycopg` 3.3.10 (Postgres; LGPL-3.0, used unmodified); `boto3` 1.45.7 (S3 with Object Lock and conditional writes); `cryptography` 51.0.1 (AES-GCM and ECDSA); `temporalio` 1.38.0 (workflows). `pyarrow`, `duckdb`, `pydantic` and `jsonschema` are already locked. Import contracts keep each driver in its own module: `oracledb` only in `connectors/`, `boto3` and `psycopg` only in `store/`.
+New runtime dependencies, each with its reason: `psycopg` 3.3.10 (Postgres metadata and the PostgreSQL source; LGPL-3.0, used unmodified); `boto3` 1.45.7 (S3 with Object Lock and conditional writes); `cryptography` 51.0.1 (AES-GCM and ECDSA); `temporalio` 1.38.0 (workflows). `pyarrow`, `duckdb`, `pydantic` and `jsonschema` are already locked. Import contracts keep each driver in its own module: `boto3` only in `store/`, `psycopg` only in `store/` and `connectors/`, and any later source driver only in `connectors/`.
 
 ## 4. Data contracts
 
-**Amount.** `{"unscaled": "-110", "scale": 2, "currency": "INR"}` with `|unscaled| < 10^38` and `0 <= scale <= 38`. For Oracle, `scale` is the column's declared scale, or 0 if that is negative. If none is declared, it is the number of decimals returned.
+**Amount.** `{"unscaled": "-110", "scale": 2, "currency": "INR"}` with `|unscaled| < 10^38` and `0 <= scale <= 38`. For a SQL source, `scale` is the column's declared scale, or 0 if that is negative. If none is declared, it is the number of decimals returned.
 
 **`raw-frame/1`** (SQL records). `u32be body length`, `u16be column count`, then one entry per column: `0x00` null, `0x01` + `u32be length` + bytes for a value, `0x02` missing.
 
@@ -160,7 +160,7 @@ Each task follows the same cycle: write the listed tests, run them and see them 
     [
         ("9" * 38, 0, int("9" * 38)),
         ("-0.01", 2, -1),
-        ("1.1", 2, 110),  # NUMBER(18,2) drops the zero
+        ("1.1", 2, 110),  # some drivers drop the zero
         ("1234", 0, 1234),
         ("-5.125", 3, -5125),
         ("0", 2, 0),
@@ -312,9 +312,9 @@ def test_dev_kms_refuses_production_mode(): ...
 
 ### Task 8: Connector interface, isolated host and the first connector
 
-**Needs P3.** With a yes, this is Oracle. Without one, it is PostgreSQL, with the same interface and tests.
+**P3 is decided: PostgreSQL.** The simulated source is a separate `sim_bank` database on the stack's Postgres, with its own owner and read-only roles.
 
-**Files:** Create `connector/{base,host,client,conformance}.py`, `connectors/oracle.py`, `bank_simulator/load_oracle.py`. Modify `docker-compose.l01.yml`. Test `test_ing_conn_oracle.py` (`integration_l01`), `test_ing_host.py`.
+**Files:** Create `connector/{base,host,client,conformance}.py`, `connectors/{postgresql,postgresql_keeper}.py`, `bank_simulator/load_postgresql.py`. Modify `docker-compose.l01.yml`. Test `test_ing_conn_postgresql.py` (`integration_l01`), `test_ing_host.py`.
 
 **Interfaces:** Produces
 
@@ -330,6 +330,7 @@ class SourceConnector(Protocol):
     ) -> RawChunk: ...
     def control_totals(self, obj: ObjectName, cut: Cut) -> tuple[ControlTotal, ...]: ...
     def close_status(self, scope: CloseScope) -> CloseStatus: ...
+    def release_cut(self, cut: Cut) -> None: ...
 ```
 
 `HostClient` runs any connector in a child process and offers the same protocol. `conformance.run(connector_factory)` is the start of E6.
@@ -337,22 +338,23 @@ class SourceConnector(Protocol):
 - [ ] **Step 1:** Write the tests.
 
 ```python
-def test_number_is_always_fetched_as_text(): ...  # 38 digits, NUMBER(18,2) and bare NUMBER; no float seen
-def test_reads_at_one_scn_ignore_later_writes(): ...
+def test_numeric_is_always_fetched_as_text(): ...  # 38 digits, NUMERIC(18,2) and bare NUMERIC; no float seen
+def test_reads_at_one_cut_ignore_later_writes(): ...
 def test_chunks_resume_after_any_key(): ...  # same bytes whatever the restart point
 def test_duplicate_key_is_refused(): ...  # also a null key: KEY_NOT_UNIQUE
 def test_totals_use_a_separate_session_and_query(): ...
 def test_write_is_refused_by_the_source(): ...  # AT-11: INSERT, UPDATE, DELETE, DDL, SELECT FOR UPDATE
 def test_startup_rejects_writable_grant(): ...
 def test_expired_cut_raises_cut_lost(): ...
+def test_cut_survives_a_killed_host(): ...  # a new host reads the same bytes at the same cut
 def test_driver_crash_is_contained(): ...  # killing the host gives SOURCE_HOST_CRASHED; the parent lives
 def test_errors_contain_no_row_values_or_password(): ...
 ```
 
 - [ ] **Step 2:** Run them. Expected: import errors.
-- [ ] **Step 3:** Implement. Use an output type handler that returns `str` for every `NUMBER`, because the driver's default gives a float for non-integers. Page by key: `WHERE key > :after ORDER BY key` at `AS OF SCN :scn`, with binary sort order. Grant `READ` and `FLASHBACK` only.
+- [ ] **Step 3:** Implement. Fetch every column as the server's own text bytes, with no driver conversion, and pin the session settings that change that text (`client_encoding`, `DateStyle`, `IntervalStyle`, `TimeZone`). Page by key, `WHERE key > :after ORDER BY key`, with text keys compared under `COLLATE "C"`. Grant `SELECT` on the named tables only. The cut is an exported snapshot, held open by a separate keeper process with a configurable maximum lifetime, so a killed host does not lose it; when the keeper ends, reads raise `CUT_LOST`. An open snapshot delays vacuum on the source, so document that cost next to the setting.
 - [ ] **Step 4:** Run them. Expected: pass. Label the connector `TESTED: EMULATOR`.
-- [ ] **Step 5:** Commit `feat(ingestion): connector interface, isolated host and read-only Oracle connector`.
+- [ ] **Step 5:** Commit `feat(ingestion): connector interface, isolated host and read-only PostgreSQL connector`.
 
 ### Task 9: Capture and completeness proof
 
@@ -421,7 +423,7 @@ def test_field_resolves_to_source_bytes(): ...
 
 ### Task 12: Does Rust earn its place?
 
-**Needs P4.** Without a yes, skip to Step 5 and record that Python ships.
+**P4 is approved** (2026-12-23), so every step runs. The container is used only for this task.
 
 **Files:** Create `tools/bench_record_core.py`, `services/ingestion/record-core/` (Rust: `Cargo.toml`, `Cargo.lock`, `src/`, `tests/`). Test `test_ing_record_core_parity.py`.
 
@@ -447,7 +449,7 @@ Scope, interfaces and tests are fixed here. Steps come in each phase's own plan 
 | **2** Triggers and recovery | Four close detectors; epochs; full resume; quarantine and replay (E3); outbox; named release of held batches | `detect(signal) -> LedgerCloseDetected`, `replay(item, contract_version)`, `release(batch, person, reason)`, `SnapshotSealed` | AT-1 at every transition, AT-2, AT-10, `mixed_signals_join_one_epoch`, `replay_twice_creates_no_duplicate`, `outbox_survives_crash`, `release_needs_person_and_reason` |
 | **3** Decoding and drift | Copybooks, `COMP-3`, zoned, `REDEFINES`, `OCCURS DEPENDING ON`, EBCDIC pages; file connector; L00 `ledger-files.v1` and MT940; drift rules; override fields (E2) | `parse_copybook(text) -> Layout`, `compare(contract, description) -> Drift` | AT-3 and AT-4 for every decoder, AT-8, AT-15, `scale_change_held_for_review`, `rename_never_inferred`, `missing_override_fields_reported`, all L00 ledger files ingest `COMPLETE` |
 | **4** Security. **Pause for your security review** | User and workload identity; vault; masking and tokens; handoff API; decoder sandbox on Linux; network policy | `IdentityProvider`, `SecretVault`, `mask(rows, contract)`, `/v1` read API with `as_of_valid` and `as_of_system` | AT-12, AT-13, AT-14 on every API and storage path, `unclassified_field_is_masked`, `vault_read_is_audited`, `egress_denied_by_default` |
-| **5** Connectors | Fusion, Db2, Snowflake, SAP, SharePoint, mail; the PostgreSQL or Oracle connector not built in Task 8, if wanted; document safety (E8); source limits (E4) | Each implements `SourceConnector` | Conformance kit and AT-11 for each connector, `archive_bomb_refused`, `duplicate_keeps_every_location`, `blackout_and_cost_ceiling_respected` |
+| **5** Connectors | Fusion, Db2, Snowflake, SAP, SharePoint, mail; Oracle on premises (needs the owner's decision on a test system or the image); document safety (E8); source limits (E4) | Each implements `SourceConnector` | Conformance kit and AT-11 for each connector, `archive_bomb_refused`, `duplicate_keeps_every_location`, `blackout_and_cost_ceiling_respected` |
 | **6** Operations and handoff | Post-close change detection (E1); readiness API (E5); remaining simulator faults (E7); load tests in CI; failure drills; metrics, alerts and a runbook for each alert; Layer 02 contract suite; SBOM and signed images | `recheck(period) -> SnapshotDiff`, `readiness(period)` | AT-9, `offsetting_changes_detected`, `absent_source_alerts`, contract suite in an environment without Layer 01 code, all 15 acceptance tests from a clean clone |
 
 **What Phase 5 can honestly claim.** SAP, Fusion, Db2 for z/OS, SharePoint and mail need real test systems from a bank. Without them those connectors are labelled `NOT TESTED` or `TESTED: EMULATOR`, and I will not call Layer 01 done on that basis without your written acceptance. The `UNVERIFIED` items in the decisions document are settled at the start of the phase that needs them.
@@ -483,9 +485,9 @@ The phase is done only when this passes from a clean clone as well. `make gate-L
 | # | Risk | Response |
 |---|---|---|
 | R1 | MinIO may not enforce write-once the way S3 does | Tested first in Task 6; stop and report if it does not |
-| R2 | Oracle Free needs more memory than Docker has here (7.6 GiB, about 2.2 GiB used by the L00 stack) | Measured in Task 8. Fallback: run only Postgres, MinIO and Temporal beside it |
+| R2 | PostgreSQL keeps a snapshot only while a session holds it open, and an open snapshot delays vacuum on the source | A keeper process with a maximum lifetime (Task 8); when it ends the run is `ABANDONED` and starts again at a new cut |
 | R3 | The Python core and the Rust core share a wrong assumption | Frozen vectors are written by hand from section 4, and L00's `canonical_bytes` is the independent check |
-| R4 | A driver silently returns floats after an upgrade | `test_number_is_always_fetched_as_text` runs against the real driver |
+| R4 | A driver silently returns floats after an upgrade | `test_numeric_is_always_fetched_as_text` runs against the real driver |
 | R5 | `make check` already takes 10 to 14 minutes | L01 tests stay fast and separate; the full check still runs at every phase end |
 | R6 | A later decision on erasure or retention changes the vault | No production bucket is locked until the bank decides |
 | R7 | Work starts on a branch whose base is not merged | Rebase after PR #2 merges; L01 touches few L00 files |

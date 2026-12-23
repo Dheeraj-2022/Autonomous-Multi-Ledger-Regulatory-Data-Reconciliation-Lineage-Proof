@@ -15,7 +15,7 @@ The owner approved the design with its defaults and added a condition: use Rust 
 | Q3 | Yes: a source aggregate counts, and its weaker grade is shown |
 | Q4 | A named person releases each daily document batch |
 | Q5 | Yes: ingest the L00 sandbox files, including MT940 |
-| Q6 | **Still open.** It needs its own yes. See the plan, decisions P3 and P4 |
+| Q6 | Rust container: **approved** on 2026-12-23, for the benchmark only (plan, P4). Oracle image: **not used**; on 2026-12-23 the owner chose PostgreSQL for the Phase 1 connector (plan, P3). An Oracle connector needs its own decision later |
 
 **Why Rust is limited to the record core**
 
