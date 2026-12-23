@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import traceback
+from collections.abc import Callable
 
 import pytest
 from hypothesis import given
@@ -175,6 +176,39 @@ def test_currency_shape_is_refused(currency: object) -> None:
 def test_currency_unknown_to_iso_4217_is_captured() -> None:
     """A source may hold codes the core table refuses; capture must not lose them."""
     assert Amount(1, 2, "ZZZ").currency == "ZZZ"
+
+
+@pytest.mark.parametrize(
+    "show", [repr, str, "{}".format, lambda a: repr([a]), lambda a: str({a: a})]
+)
+def test_amount_never_shows_its_figure(show: Callable[[Amount], str]) -> None:
+    shown = show(Amount(-987654321, 2, "INR"))
+    assert "987" not in shown
+    assert "INR" in shown
+
+
+def test_amount_repr_holds_scale_and_currency_only() -> None:
+    assert repr(Amount(-987654321, 2, "INR")) == "Amount(scale=2, currency='INR')"
+
+
+def test_equal_amounts_still_hash_alike_and_differing_figures_do_not_compare_equal() -> None:
+    assert Amount(1, 2, "INR") == Amount(1, 2, "INR")
+    assert hash(Amount(1, 2, "INR")) == hash(Amount(1, 2, "INR"))
+    assert Amount(1, 2, "INR") != Amount(2, 2, "INR")
+
+
+def test_text_of_exactly_128_characters_is_accepted() -> None:
+    text = "0" * 127 + "1"
+    assert len(text) == 128
+    assert Amount.from_text(text, "INR", 0) == Amount(1, 0, "INR")
+
+
+def test_text_of_129_characters_is_refused() -> None:
+    text = "0" * 128 + "1"
+    assert len(text) == 129
+    with pytest.raises(IngestError) as caught:
+        Amount.from_text(text, "INR", 0)
+    assert_refused(caught.value, ReasonCode.AMOUNT_UNREPRESENTABLE)
 
 
 def test_scale_is_part_of_identity() -> None:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import itertools
+import pickle
 import traceback
 from collections.abc import Callable
 
@@ -195,3 +197,37 @@ def test_cause_text_never_reaches_the_traceback() -> None:
     with pytest.raises(IngestError) as caught:
         _raise_while_handling_a_value_error()
     assert SOURCE_TEXT not in "".join(traceback.format_exception(caught.value))
+
+
+def _pickled(error: IngestError) -> IngestError:
+    loaded = pickle.loads(pickle.dumps(error))  # noqa: S301 - bytes made on the line itself
+    assert isinstance(loaded, IngestError)
+    return loaded
+
+
+@pytest.mark.parametrize("duplicate", [_pickled, copy.copy, copy.deepcopy])
+@pytest.mark.parametrize(
+    "error",
+    [
+        IngestError(ReasonCode.DECODER_CRASHED),
+        IngestError(ReasonCode.CUT_LOST, run="r-1", object="gl_lines"),
+        _as_value(),
+        _as_name(),
+    ],
+    ids=["no-ids", "ids", "unsafe-value", "unsafe-name"],
+)
+def test_error_survives_a_copy_unchanged(
+    duplicate: Callable[[IngestError], IngestError], error: IngestError
+) -> None:
+    rebuilt = duplicate(error)
+    assert rebuilt is not error
+    assert rebuilt.code is error.code
+    assert rebuilt.ids == error.ids
+    assert str(rebuilt) == str(error)
+    assert rebuilt.args == error.args
+    assert rebuilt.__suppress_context__
+    assert SOURCE_TEXT not in repr(rebuilt) + repr(rebuilt.ids)
+
+
+def test_pickled_error_does_not_carry_the_refused_value() -> None:
+    assert SOURCE_TEXT.encode() not in pickle.dumps(_as_value())

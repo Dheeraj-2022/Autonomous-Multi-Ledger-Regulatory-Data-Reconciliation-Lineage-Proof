@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from enum import StrEnum
 
 # Identifiers reach object-store paths, database rows and Temporal history.
@@ -47,6 +48,18 @@ class IngestError(Exception):
         self.ids = {_shown(name): _shown(value) for name, value in ids.items()}
         super().__init__(" ".join([code.value, *(f"{k}={v}" for k, v in self.ids.items())]))
         self.__suppress_context__ = True
+
+    def __reduce__(
+        self,
+    ) -> tuple[
+        Callable[[ReasonCode, dict[str, str]], IngestError], tuple[ReasonCode, dict[str, str]]
+    ]:
+        """Pickle and copy by code and ids: the default would pass the message as the code."""
+        return _rebuild, (self.code, self.ids)
+
+
+def _rebuild(code: ReasonCode, ids: dict[str, str]) -> IngestError:
+    return IngestError(code, **ids)
 
 
 def _shown(text: str) -> str:

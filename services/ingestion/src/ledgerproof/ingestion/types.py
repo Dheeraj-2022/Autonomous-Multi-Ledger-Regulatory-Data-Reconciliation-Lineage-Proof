@@ -42,7 +42,7 @@ def _check_scale(scale: int) -> None:
         raise IngestError(ReasonCode.AMOUNT_UNREPRESENTABLE)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Amount:
     """``unscaled * 10**-scale`` in ``currency``. The scale is kept: 1.10 is not 1.1.
 
@@ -53,6 +53,10 @@ class Amount:
     unscaled: int
     scale: int
     currency: str
+
+    def __repr__(self) -> str:
+        """Never the figure: this text reaches logs and errors. ``str`` uses it too."""
+        return f"Amount(scale={self.scale}, currency={self.currency!r})"
 
     def __post_init__(self) -> None:
         _check_scale(self.scale)
