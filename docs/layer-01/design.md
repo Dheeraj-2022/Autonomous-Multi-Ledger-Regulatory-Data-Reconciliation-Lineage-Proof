@@ -86,7 +86,7 @@ Command names use the prefix `lpi-` because L00 already ships `lp-api` and `lp-v
 | `source`, `source_object`, `schema_contract` | Contract is unique per object and version; stores fingerprint and PII classes |
 | `close_signal`, `close_epoch` | Unique (source, entity, ledger, period, epoch) |
 | `run`, `run_event` | Unique (run, sequence); a trigger rejects illegal transitions |
-| `batch`, `chunk` | Chunk key = hash(source, object, cut, partition, content hash) |
+| `batch`, `chunk` | Chunk key = hash(batch key, partition, content hash) |
 | `control_total`, `completeness_verdict`, `release_decision` | Totals carry cut and independence; a release needs a person and a reason |
 | `snapshot` | Unique (epoch, version); previous manifest hash; superseded snapshot |
 | `quarantine_item`, `replay` | Reason code, vault pointer, contract version used for the replay |
@@ -94,7 +94,7 @@ Command names use the prefix `lpi-` because L00 already ships `lp-api` and `lp-v
 | `outbox`, `outbox_delivery` | Written in the sealing transaction |
 | `audit_hash_chain` | I-5 formula, per tenant: every blob, manifest, decision and vault read |
 
-**Object storage.** Three buckets, each with its own KMS key. Paths start `{tenant}/{entity}/{source}/{object}/{cut}/`.
+**Object storage.** Three buckets, each with its own KMS key. Paths start `{tenant}/{entity}/{source}/{ledger}/{object}/{cut}/`.
 
 | Bucket | Content | Protection |
 |---|---|---|

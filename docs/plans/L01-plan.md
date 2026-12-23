@@ -96,7 +96,7 @@ New runtime dependencies, each with its reason: `psycopg` 3.3.10 (Postgres metad
 **Commitments.** `||` is concatenation; integers are `u64be`.
 
 ```
-batch_key  = SHA256(canonical_bytes({"t":"lp/l01/batch/1", tenant, entity, source, object, period, close_epoch, cut}))
+batch_key  = SHA256(canonical_bytes({"t":"lp/l01/batch/1", tenant, entity, source, ledger, object, period, close_epoch, cut{kind,value}}))
 K_batch    = KMS.mac("lp/l01/batch-salt/1" || batch_key)
 salt_i     = HMAC(K_batch, "lp/l01/salt/1" || i)
 commitment = HMAC(salt_i, "lp/l01/rec/1" || original_bytes)
