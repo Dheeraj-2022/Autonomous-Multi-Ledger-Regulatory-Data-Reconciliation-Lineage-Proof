@@ -1,0 +1,80 @@
+{
+ "format": "lp/l01/leaf/1",
+ "made_by": "services/ingestion/tests/vectors/make_leaf_v1.py",
+ "k_batch": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+ "schema": "sha256:abababababababababababababababababababababababababababababababab",
+ "batches": [
+  {
+   "scope": {
+    "tenant": "tenant-a",
+    "entity": "entity-1",
+    "source": "sim_gl",
+    "ledger": "GL",
+    "object": "journal_line",
+    "period": "2026-11",
+    "close_epoch": 1,
+    "cut_kind": "snapshot",
+    "cut_value": "00000003-0000001B-1"
+   },
+   "batch_key": "2836a205401d95fb90a1b511670149b2b8dca6426563ba1ef5c7087669807f08",
+   "batch_salt_message": "6c702f6c30312f62617463682d73616c742f312836a205401d95fb90a1b511670149b2b8dca6426563ba1ef5c7087669807f08"
+  },
+  {
+   "scope": {
+    "tenant": "tenant-a",
+    "entity": "entity-1",
+    "source": "sim_gl",
+    "ledger": "SUBLEDGER",
+    "object": "journal_line",
+    "period": "2026-11",
+    "close_epoch": 1,
+    "cut_kind": "snapshot",
+    "cut_value": "00000003-0000001B-1"
+   },
+   "batch_key": "f2bced933cb251ea566a641e7f6bbad311b560ce85be68c530d3583af0ecc72e",
+   "batch_salt_message": "6c702f6c30312f62617463682d73616c742f31f2bced933cb251ea566a641e7f6bbad311b560ce85be68c530d3583af0ecc72e"
+  },
+  {
+   "scope": {
+    "tenant": "bank \"\u00dc\"\n",
+    "entity": "entity-1",
+    "source": "sim_gl",
+    "ledger": "GL",
+    "object": "journal_line",
+    "period": "2026-11",
+    "close_epoch": 9007199254740991,
+    "cut_kind": "snapshot",
+    "cut_value": ""
+   },
+   "batch_key": "8f4e25bf0bfb04039cd46684343b8bb66a6df593c3ac71baa887b0285021a09c",
+   "batch_salt_message": "6c702f6c30312f62617463682d73616c742f318f4e25bf0bfb04039cd46684343b8bb66a6df593c3ac71baa887b0285021a09c"
+  }
+ ],
+ "records": [
+  {
+   "pos": 0,
+   "native_key": "010000000131",
+   "raw": "000000080001010000000131",
+   "salt": "2eaf9156f616c25a3bf0044f9853e153ecc64de96bde6d9062e8e11d0255adf9",
+   "entry": "{\"commitment\":\"be9aed8c9918441d0ede385e743155bcb40e50c4c4d367b46e975e3204209b90\",\"key\":\"ae85aa8850ff511f2778d8f1be44a6079000bbf2bbbf54390fb03dc430b6701e\",\"pos\":0,\"schema\":\"sha256:abababababababababababababababababababababababababababababababab\",\"t\":\"lp/l01/leaf/1\"}",
+   "leaf_hash": "4a63fd8f0339cea419ffd20f7661bae60d350fe9d37cb8552d0607171bc36160"
+  },
+  {
+   "pos": 1,
+   "native_key": "",
+   "raw": "",
+   "salt": "d7dee5a8ed3e360c673ba0d65c623da02fc358ecbebb0cd458adf1b2aa5c92ed",
+   "entry": "{\"commitment\":\"2193a056ddfcf03142f1d5c8bdcbda08681a9e54045f53eeccf5336967a35181\",\"key\":\"34bf260821c7e6be24a7ca21b92ff2d6e211a2e2500dd01d6f2a923bf9493804\",\"pos\":1,\"schema\":\"sha256:abababababababababababababababababababababababababababababababab\",\"t\":\"lp/l01/leaf/1\"}",
+   "leaf_hash": "ebe50ff11b3f5711303064d1ab0a0675542c676bd933b593cd9473c932d1f4c3"
+  },
+  {
+   "pos": 9007199254740991,
+   "native_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+   "raw": "20747261696c696e67207370616365200d0aff",
+   "salt": "cb51b04c856a7e150781f7b56b2da75974e23e7ba33ac137a39cbbe1782aca23",
+   "entry": "{\"commitment\":\"5251ad1ee106259947fd128c00d5516ea7834bd8bd8f302a07f846684f04224e\",\"key\":\"8b3f82aa4285c7b20ec64ad8a5ad161442c33f041093d9b2703a9f5e9a8ab97a\",\"pos\":9007199254740991,\"schema\":\"sha256:abababababababababababababababababababababababababababababababab\",\"t\":\"lp/l01/leaf/1\"}",
+   "leaf_hash": "66c79b7a5b6d632c6cb5526328ca0855e60b7e34ce872935097ab80a708f53da"
+  }
+ ],
+ "first_entry_by_hand": "{\"commitment\":\"be9aed8c9918441d0ede385e743155bcb40e50c4c4d367b46e975e3204209b90\",\"key\":\"ae85aa8850ff511f2778d8f1be44a6079000bbf2bbbf54390fb03dc430b6701e\",\"pos\":0,\"schema\":\"sha256:abababababababababababababababababababababababababababababababab\",\"t\":\"lp/l01/leaf/1\"}"
+}

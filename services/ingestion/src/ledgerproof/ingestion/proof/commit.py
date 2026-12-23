@@ -1,0 +1,114 @@
+"""Per-record keyed commitments and the Merkle leaf entry (ADR-0009).
+
+These bytes cannot change once a snapshot is signed: a change needs a new ``/2`` tag.
+Every HMAC is HMAC-SHA256. ``K_batch`` is made elsewhere (a KMS MAC over
+``batch_salt_message``) and is only ever an input here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+from dataclasses import dataclass
+from typing import Final
+
+from ledgerproof.core.canonical import MAX_SAFE_INTEGER, CanonicalizationError, canonical_bytes
+from ledgerproof.ingestion.proof.errors import ProofError
+
+_KEY_BYTES: Final = 32
+# ``pos`` is a JSON integer in the leaf entry, so it has the canonical form's limit.
+_MAX_POSITION: Final = MAX_SAFE_INTEGER
+_FINGERPRINT: Final = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class BatchScope:
+    """What one batch of records was read from, and at which cut."""
+
+    tenant: str
+    entity: str
+    source: str
+    ledger: str
+    object: str
+    period: str
+    close_epoch: int
+    cut_kind: str
+    cut_value: str
+
+    def __post_init__(self) -> None:
+        if isinstance(self.close_epoch, bool) or not 1 <= self.close_epoch <= MAX_SAFE_INTEGER:
+            msg = "close_epoch is out of range"
+            raise ProofError(msg)
+
+
+def batch_key(scope: BatchScope) -> bytes:
+    """The 32-byte name of a batch. Its salts, and so its commitments, follow from it."""
+    try:
+        body = canonical_bytes(
+            {
+                "t": "lp/l01/batch/1",
+                "tenant": scope.tenant,
+                "entity": scope.entity,
+                "source": scope.source,
+                "ledger": scope.ledger,
+                "object": scope.object,
+                "period": scope.period,
+                "close_epoch": scope.close_epoch,
+                "cut": {"kind": scope.cut_kind, "value": scope.cut_value},
+            }
+        )
+    except CanonicalizationError:
+        msg = "batch scope has no canonical form"
+        raise ProofError(msg) from None
+    return hashlib.sha256(body).digest()
+
+
+def batch_salt_message(batch_key: bytes) -> bytes:
+    """What the KMS MACs to produce ``K_batch``."""
+    _require_32(batch_key, "batch key is not 32 bytes")
+    return b"lp/l01/batch-salt/1" + batch_key
+
+
+def record_salt(k_batch: bytes, pos: int) -> bytes:
+    """The salt of one record: opening it reveals nothing about its neighbours."""
+    _require_32(k_batch, "k_batch is not 32 bytes")
+    _require_position(pos)
+    return _mac(k_batch, b"lp/l01/salt/1" + pos.to_bytes(8, "big"))
+
+
+def leaf_entry(salt: bytes, pos: int, native_key: bytes, schema: str, raw: bytes) -> bytes:
+    """The canonical entry of one record. ``merkle.leaf_hash`` turns it into its leaf.
+
+    ``pos`` starts at 0 and is the leaf's index in the tree. ``schema`` is the schema
+    fingerprint, ``sha256:`` and 64 lowercase hex characters.
+    """
+    _require_32(salt, "salt is not 32 bytes")
+    _require_position(pos)
+    if _FINGERPRINT.fullmatch(schema) is None:
+        msg = "schema fingerprint is malformed"
+        raise ProofError(msg)
+    return canonical_bytes(
+        {
+            "t": "lp/l01/leaf/1",
+            "pos": pos,
+            "key": _mac(salt, b"lp/l01/key/1" + native_key).hex(),
+            "schema": schema,
+            "commitment": _mac(salt, b"lp/l01/rec/1" + raw).hex(),
+        }
+    )
+
+
+def _mac(key: bytes, message: bytes) -> bytes:
+    return hmac.digest(key, message, "sha256")
+
+
+def _require_32(value: bytes, reason: str) -> None:
+    if len(value) != _KEY_BYTES:
+        raise ProofError(reason)
+
+
+def _require_position(pos: int) -> None:
+    if isinstance(pos, bool) or not 0 <= pos <= _MAX_POSITION:
+        msg = "position is out of range"
+        raise ProofError(msg)

@@ -40,10 +40,10 @@ a value, `0x02` missing. For files, the original bytes are the bytes as received
 
 ### Commitments
 
-`||` is concatenation; integers are `u64be`.
+`||` is concatenation; integers inside a concatenation are `u64be`. Every HMAC is HMAC-SHA256.
 
 ```
-batch_key  = SHA256(canonical_bytes({"t":"lp/l01/batch/1", tenant, entity, source, object, period, close_epoch, cut}))
+batch_key  = SHA256(canonical_bytes({"t":"lp/l01/batch/1", tenant, entity, source, ledger, object, period, close_epoch, cut{kind,value}}))
 K_batch    = KMS.mac("lp/l01/batch-salt/1" || batch_key)
 salt_i     = HMAC(K_batch, "lp/l01/salt/1" || i)
 commitment = HMAC(salt_i, "lp/l01/rec/1" || original_bytes)
@@ -55,6 +55,26 @@ signature  = ECDSA-P256-SHA256("lp/l01/manifest/1\n" || canonical_bytes(manifest
 
 Tree shape and inclusion proofs follow RFC 9162 sections 2.1.1 and 2.1.3. The salt is derived per
 record, so an exported proof opens one record and leaves its neighbours unguessable.
+
+The exact inputs:
+
+- **Batch key.** `tenant`, `entity`, `source`, `ledger`, `object` and `period` are strings,
+  `close_epoch` is an integer from 1 to `2^53-1`, and `cut` is the object `{"kind", "value"}` of two
+  strings. The ledger is in the key because a run is per ledger: two ledgers read from one table at
+  one cut must not share keys, salts or paths. The strength of the cut is a manifest fact, not part
+  of the key. `batch_key` is the raw 32-byte digest.
+- **Positions** start at 0 and equal the Merkle leaf index, `0 <= i <= 2^53-1`: `pos` is a JSON
+  integer in the leaf entry, so it has the `lp-c14n/1` integer limit.
+- **Lengths.** `batch_key`, `K_batch` and `salt_i` are exactly 32 bytes.
+- **Fingerprint.** `sha256:` followed by 64 lowercase hex characters. `hex(...)` is lowercase.
+- **Native key.** The `raw-frame/1` column entries of the key columns, in contract key order.
+- **Tree functions.** The root function takes the entries `entry_i` and applies the leaf prefix
+  itself. The inclusion path and its check take the leaf hashes `leaf_i`.
+- **Tree size.** An inclusion path does not prove the size of the tree: the same path can fit two
+  sizes (leaf 0 verifies against a 4-leaf root with size 3 as well as 4). A verifier takes the size
+  and the root from the signed manifest (`record_count`, `merkle_root`), never from a bundle.
+
+Frozen vectors: `services/ingestion/tests/vectors/leaf_v1.json`.
 
 Capture time, identity, attempt and software versions are signed in the manifest but are not in
 the leaf, so a resumed run yields the same root as an uninterrupted one. The cut is part of the

@@ -35,6 +35,9 @@ STRICT_FILES: tuple[str, ...] = (
     "services/api/src/ledgerproof/api/readers/money.py",
     "services/api/src/ledgerproof/api/readers/integrity.py",
     "services/ingestion/src/ledgerproof/ingestion/types.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/commit.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/merkle.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/errors.py",
 )
 
 # A trailing "/" lists every Python file below that directory.
