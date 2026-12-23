@@ -155,17 +155,30 @@ Each task follows the same cycle: write the listed tests, run them and see them 
 - [ ] **Step 1:** Write the tests.
 
 ```python
-@pytest.mark.parametrize(("text", "scale", "unscaled"), [
-    ("9" * 38, 0, int("9" * 38)), ("-0.01", 2, -1), ("1.1", 2, 110),   # NUMBER(18,2) drops the zero
-    ("1234", 0, 1234), ("-5.125", 3, -5125), ("0", 2, 0)])
-def test_amount_round_trip(text, scale, unscaled): ...
+@pytest.mark.parametrize(
+    ("text", "scale", "unscaled"),
+    [
+        ("9" * 38, 0, int("9" * 38)),
+        ("-0.01", 2, -1),
+        ("1.1", 2, 110),  # NUMBER(18,2) drops the zero
+        ("1234", 0, 1234),
+        ("-5.125", 3, -5125),
+        ("0", 2, 0),
+    ],
+)
+def test_amount_round_trip(text, scale, unscaled):
+    ...
     # unscaled matches, and from_text(to_text()) is identical
 
+
 @pytest.mark.parametrize("bad", ["9" * 39, "1E5", "NaN", "", " 1", "1,0", "0x1", "\u0661"])
-def test_amount_refuses(bad): ...                      # IngestError AMOUNT_UNREPRESENTABLE, value not in message
+def test_amount_refuses(bad): ...  # IngestError AMOUNT_UNREPRESENTABLE, value not in message
 def test_text_wider_than_declared_scale_is_refused(): ...  # "1.234" at scale 2 raises; never rounds
-def test_scale_is_part_of_identity(): assert Amount(110, 2, "INR") != Amount(11, 1, "INR")
-def test_every_transition_is_legal_or_raises(): ...    # all pairs, against design.md section 2
+def test_scale_is_part_of_identity():
+    assert Amount(110, 2, "INR") != Amount(11, 1, "INR")
+
+
+def test_every_transition_is_legal_or_raises(): ...  # all pairs, against design.md section 2
 def test_error_text_never_contains_the_value(): ...
 ```
 
@@ -183,15 +196,21 @@ def test_error_text_never_contains_the_value(): ...
 - [ ] **Step 1:** Write the tests.
 
 ```python
-def test_empty_root(): assert merkle_root([]) == hashlib.sha256(b"").digest()
-def test_known_shape_of_five(): ...   # equals n(n(n(a,b),n(c,d)),e) written out by hand from RFC 9162 2.1.1
+def test_empty_root():
+    assert merkle_root([]) == hashlib.sha256(b"").digest()
+
+
+def test_known_shape_of_five(): ...  # equals n(n(n(a,b),n(c,d)),e) written out by hand from RFC 9162 2.1.1
 @given(st.integers(1, 200), st.data())
-def test_every_leaf_proves_and_nothing_else_does(size, data): ...
+def test_every_leaf_proves_and_nothing_else_does(size, data):
+    ...
     # the right path verifies; a changed leaf, index, size, path node or root fails
-def test_leaf_cannot_pose_as_node(): ...            # 0x00 and 0x01 prefixes
+
+
+def test_leaf_cannot_pose_as_node(): ...  # 0x00 and 0x01 prefixes
 def test_swapped_records_change_root(): ...
 def test_same_bytes_at_two_positions_have_different_commitments(): ...
-def test_frozen_vectors(): ...                      # committed vectors/leaf_v1.json; a change needs a new version
+def test_frozen_vectors(): ...  # committed vectors/leaf_v1.json; a change needs a new version
 ```
 
 - [ ] **Step 2:** Run them. Expected: import errors.
@@ -214,15 +233,15 @@ def test_frozen_vectors(): ...                      # committed vectors/leaf_v1.
 - [ ] **Step 1:** Write the tests.
 
 ```python
-def test_null_empty_zero_missing_distinct(): ...      # four inputs give four different typed results
-def test_text_is_never_trimmed_or_replaced(): ...     # "a  ", "a\r\nb", b"\xff\xfe" keep their bytes; the last is rejected
-def test_spans_must_tile_the_chunk(): ...             # a gap or overlap raises SPANS_DO_NOT_TILE in the parent
+def test_null_empty_zero_missing_distinct(): ...  # four inputs give four different typed results
+def test_text_is_never_trimmed_or_replaced(): ...  # "a  ", "a\r\nb", b"\xff\xfe" keep their bytes; the last is rejected
+def test_spans_must_tile_the_chunk(): ...  # a gap or overlap raises SPANS_DO_NOT_TILE in the parent
 def test_bad_record_is_rejected_and_neighbours_survive(): ...
-def test_worker_crash_timeout_and_oversize_give_reason_codes(): ...   # DECODER_CRASHED / _TIMEOUT / _OVERSIZE
-def test_worker_environment_has_no_credentials(): ... # the child sees an empty environment
-def test_duckdb_reads_amounts_as_decimal(): ...       # typeof() is DECIMAL(38,0) and values are equal
+def test_worker_crash_timeout_and_oversize_give_reason_codes(): ...  # DECODER_CRASHED / _TIMEOUT / _OVERSIZE
+def test_worker_environment_has_no_credentials(): ...  # the child sees an empty environment
+def test_duckdb_reads_amounts_as_decimal(): ...  # typeof() is DECIMAL(38,0) and values are equal
 @given(st.binary(max_size=4096))
-def test_iter_frames_never_raises_unexpected(data): ...   # only IngestError
+def test_iter_frames_never_raises_unexpected(data): ...  # only IngestError
 ```
 
 - [ ] **Step 2:** Run them. Expected: import errors.
@@ -239,14 +258,14 @@ def test_iter_frames_never_raises_unexpected(data): ...   # only IngestError
 - [ ] **Step 1:** Write the integration tests. They run against a separate `ledgerproof_l01_test` database.
 
 ```python
-def test_app_role_cannot_update_delete_or_truncate(): ...   # every table in the schema, listed from the catalog
-def test_every_table_has_forced_rls(): ...                  # from pg_class, so a new table cannot be forgotten
+def test_app_role_cannot_update_delete_or_truncate(): ...  # every table in the schema, listed from the catalog
+def test_every_table_has_forced_rls(): ...  # from pg_class, so a new table cannot be forgotten
 def test_other_tenant_sees_nothing(): ...
 def test_no_tenant_set_sees_nothing(): ...
 def test_illegal_transition_is_rejected_by_the_database(): ...
 def test_two_writers_cannot_both_append_the_same_sequence(): ...
-def test_audit_chain_does_not_fork(): ...                   # 8 threads x 25 appends: 200 rows, intact
-def test_audit_chain_detects_an_edited_row(): ...           # edited as the owner, with the trigger disabled
+def test_audit_chain_does_not_fork(): ...  # 8 threads x 25 appends: 200 rows, intact
+def test_audit_chain_detects_an_edited_row(): ...  # edited as the owner, with the trigger disabled
 def test_as_of_system_returns_the_earlier_state(): ...
 def test_python_and_sql_transition_tables_agree(): ...
 ```
@@ -265,11 +284,11 @@ def test_python_and_sql_transition_tables_agree(): ...
 - [ ] **Step 1:** Write the tests. The first two settle an `UNVERIFIED` item, so they run before any code depends on them.
 
 ```python
-def test_second_put_same_key_refused(): ...   # If-None-Match: * gives 412
+def test_second_put_same_key_refused(): ...  # If-None-Match: * gives 412
 def test_minio_refuses_delete_of_a_locked_version(): ...
 def test_landing_twice_returns_exists_and_checks_content(): ...
 def test_same_position_with_different_bytes_is_cut_violated(): ...
-def test_ciphertext_moved_to_another_path_does_not_open(): ... # the path is authenticated data
+def test_ciphertext_moved_to_another_path_does_not_open(): ...  # the path is authenticated data
 def test_object_names_reveal_no_plain_hash(): ...
 def test_dev_kms_refuses_production_mode(): ...
 ```
@@ -303,10 +322,12 @@ def test_dev_kms_refuses_production_mode(): ...
 class SourceConnector(Protocol):
     def capabilities(self) -> Capabilities: ...
     def health(self) -> Health: ...
-    def check_read_only(self) -> ReadOnlyEvidence: ...      # raises CREDENTIAL_CAN_WRITE
+    def check_read_only(self) -> ReadOnlyEvidence: ...  # raises CREDENTIAL_CAN_WRITE
     def describe(self, obj: ObjectName) -> SchemaDescription: ...
     def acquire_cut(self) -> Cut: ...
-    def read_chunk(self, obj: ObjectName, cut: Cut, after: bytes | None, limit: int) -> RawChunk: ...
+    def read_chunk(
+        self, obj: ObjectName, cut: Cut, after: bytes | None, limit: int
+    ) -> RawChunk: ...
     def control_totals(self, obj: ObjectName, cut: Cut) -> tuple[ControlTotal, ...]: ...
     def close_status(self, scope: CloseScope) -> CloseStatus: ...
 ```
@@ -316,15 +337,15 @@ class SourceConnector(Protocol):
 - [ ] **Step 1:** Write the tests.
 
 ```python
-def test_number_is_always_fetched_as_text(): ...      # 38 digits, NUMBER(18,2) and bare NUMBER; no float seen
+def test_number_is_always_fetched_as_text(): ...  # 38 digits, NUMBER(18,2) and bare NUMBER; no float seen
 def test_reads_at_one_scn_ignore_later_writes(): ...
-def test_chunks_resume_after_any_key(): ...           # same bytes whatever the restart point
-def test_duplicate_key_is_refused(): ...              # also a null key: KEY_NOT_UNIQUE
+def test_chunks_resume_after_any_key(): ...  # same bytes whatever the restart point
+def test_duplicate_key_is_refused(): ...  # also a null key: KEY_NOT_UNIQUE
 def test_totals_use_a_separate_session_and_query(): ...
-def test_write_is_refused_by_the_source(): ...        # AT-11: INSERT, UPDATE, DELETE, DDL, SELECT FOR UPDATE
+def test_write_is_refused_by_the_source(): ...  # AT-11: INSERT, UPDATE, DELETE, DDL, SELECT FOR UPDATE
 def test_startup_rejects_writable_grant(): ...
 def test_expired_cut_raises_cut_lost(): ...
-def test_driver_crash_is_contained(): ...             # killing the host gives SOURCE_HOST_CRASHED; the parent lives
+def test_driver_crash_is_contained(): ...  # killing the host gives SOURCE_HOST_CRASHED; the parent lives
 def test_errors_contain_no_row_values_or_password(): ...
 ```
 
@@ -368,12 +389,12 @@ def test_lost_cut_never_mixes_rows(): ...
 - [ ] **Step 1:** Write the tests.
 
 ```python
-def test_flipped_byte_fails_and_names_the_batch(): ...       # AT-5, for each byte region of a chunk
-def test_rebuild_typed_from_original_is_identical(): ...     # AT-15, by logical_sha256, not Parquet bytes
+def test_flipped_byte_fails_and_names_the_batch(): ...  # AT-5, for each byte region of a chunk
+def test_rebuild_typed_from_original_is_identical(): ...  # AT-15, by logical_sha256, not Parquet bytes
 def test_bundle_verifies_with_no_network_or_database(): ...  # sockets blocked, clean directory
-def test_bundle_reveals_nothing_about_neighbours(): ...      # no other salt, key or value in the file
-def test_untrusted_key_is_never_verified(): ...              # exit code 2
-def test_dev_key_needs_an_explicit_flag(): ...               # --allow-dev-key, and the output says so
+def test_bundle_reveals_nothing_about_neighbours(): ...  # no other salt, key or value in the file
+def test_untrusted_key_is_never_verified(): ...  # exit code 2
+def test_dev_key_needs_an_explicit_flag(): ...  # --allow-dev-key, and the output says so
 def test_only_complete_seals(): ...
 def test_manifest_chain_links_to_previous_for_the_source(): ...
 def test_two_seals_cannot_share_a_predecessor(): ...
