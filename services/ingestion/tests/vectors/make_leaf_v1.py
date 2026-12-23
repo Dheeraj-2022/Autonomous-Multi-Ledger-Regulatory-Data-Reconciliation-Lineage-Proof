@@ -2,7 +2,8 @@
 
 It computes the outputs from the ADR formulas with ``hashlib``, ``hmac`` and ``canonical_bytes``
 only, never ``ledgerproof.ingestion``, so the module is not checked against itself. The file is
-frozen: a change to its contents needs a new format version and ``leaf_v2.json``.
+frozen: the script refuses to overwrite it, and the test pins its SHA-256. A change to its contents
+needs a new format version and ``leaf_v2.json``.
 
 Run: ``uv run --frozen python services/ingestion/tests/vectors/make_leaf_v1.py``
 """
@@ -87,7 +88,7 @@ def _record(position: int, native_key: bytes, raw: bytes) -> dict[str, object]:
 
 
 def _entry_by_hand() -> str:
-    """The first entry typed out, keys in sorted order, so the canonical form is pinned too."""
+    """The first entry built from a template, keys in sorted order, without ``canonical_bytes``."""
     position, native_key, raw = RECORDS[0]
     salt = _mac(K_BATCH, b"lp/l01/salt/1" + b"\x00" * 8)
     commitment = _mac(salt, b"lp/l01/rec/1" + raw).hex()
@@ -108,7 +109,8 @@ def main() -> None:
         "records": [_record(*record) for record in RECORDS],
         "first_entry_by_hand": _entry_by_hand(),
     }
-    OUTPUT.write_bytes((json.dumps(document, indent=1) + "\n").encode("ascii"))
+    with OUTPUT.open("xb") as output:  # "x": never overwrite a frozen file
+        output.write((json.dumps(document, indent=1) + "\n").encode("ascii"))
 
 
 if __name__ == "__main__":

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import pickle
 import traceback
 from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -16,11 +20,22 @@ from ledgerproof.ingestion.proof.commit import (
     leaf_entry,
     record_salt,
 )
-from ledgerproof.ingestion.proof.errors import ProofError
+from ledgerproof.ingestion.proof.errors import ProofError, ProofReason
 from ledgerproof.ingestion.proof.merkle import leaf_hash, merkle_root
 
-VECTORS = json.loads(
-    (Path(__file__).parent / "vectors" / "leaf_v1.json").read_text(encoding="utf-8")
+VECTOR_FILE = Path(__file__).parent / "vectors" / "leaf_v1.json"
+VECTORS = json.loads(VECTOR_FILE.read_text(encoding="utf-8"))
+# Frozen: a change to the file needs a new format version, not a new digest here.
+VECTOR_SHA256 = "c86a6ab78c7f87dbe0af5e781581b97fce3576b7021de809218c159d21d029a4"
+STRING_FIELDS = (
+    "tenant",
+    "entity",
+    "source",
+    "ledger",
+    "object",
+    "period",
+    "cut_kind",
+    "cut_value",
 )
 K_BATCH = bytes(range(32))
 SCHEMA = "sha256:" + "0f" * 32
@@ -60,7 +75,45 @@ def test_frozen_vectors() -> None:
         )
         assert entry == record["entry"].encode("ascii")
         assert leaf_hash(entry).hex() == record["leaf_hash"]
-    assert VECTORS["records"][0]["entry"] == VECTORS["first_entry_by_hand"]
+    first = VECTORS["records"][0]
+    entry = leaf_entry(
+        record_salt(k_batch, 0),
+        0,
+        bytes.fromhex(first["native_key"]),
+        VECTORS["schema"],
+        bytes.fromhex(first["raw"]),
+    )
+    assert entry == VECTORS["first_entry_by_hand"].encode("ascii")
+
+
+def test_frozen_vector_file_is_unchanged() -> None:
+    assert hashlib.sha256(VECTOR_FILE.read_bytes()).hexdigest() == VECTOR_SHA256
+
+
+def test_batch_key_preimage_typed_by_hand() -> None:
+    """No ``canonical_bytes`` on the expected side: names, order and types are all typed here."""
+    preimage = (
+        b'{"close_epoch":1,"cut":{"kind":"snapshot","value":"00000003-0000001B-1"},'
+        b'"entity":"entity-1","ledger":"GL","object":"journal_line","period":"2026-11",'
+        b'"source":"sim_gl","t":"lp/l01/batch/1","tenant":"tenant-a"}'
+    )
+    scope = replace(SCOPE, cut_value="00000003-0000001B-1")
+    assert batch_key(scope) == hashlib.sha256(preimage).digest()
+
+
+def test_entry_at_position_one_typed_by_hand() -> None:
+    """Position 1, where the byte order of ``u64be`` shows."""
+    salt = record_salt(K_BATCH, 1)
+    message = b"lp/l01/salt/1\x00\x00\x00\x00\x00\x00\x00\x01"
+    assert salt == hmac.new(K_BATCH, message, hashlib.sha256).digest()
+    expected = (
+        b'{"commitment":"2193a056ddfcf03142f1d5c8bdcbda08681a9e54045f53eeccf5336967a35181",'
+        b'"key":"34bf260821c7e6be24a7ca21b92ff2d6e211a2e2500dd01d6f2a923bf9493804",'
+        b'"pos":1,'
+        b'"schema":"sha256:abababababababababababababababababababababababababababababababab",'
+        b'"t":"lp/l01/leaf/1"}'
+    )
+    assert leaf_entry(salt, 1, b"", "sha256:" + "ab" * 32, b"") == expected
 
 
 @pytest.mark.parametrize(
@@ -87,7 +140,33 @@ def test_scope_is_frozen() -> None:
         SCOPE.ledger = "AP"  # type: ignore[misc]
 
 
-@pytest.mark.parametrize("epoch", [0, -1, True, 2**53])
+@pytest.mark.parametrize("field", STRING_FIELDS)
+@pytest.mark.parametrize("value", [None, Decimal(5), 7, 1.5, b"GL"])
+def test_mistyped_string_field_is_refused(field: str, value: object) -> None:
+    with pytest.raises(ProofError, match=r"^batch scope field has the wrong type$"):
+        replace(SCOPE, **{field: value})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("epoch", [None, Decimal(1), 1.0, True, "1"])
+def test_mistyped_close_epoch_is_refused(epoch: object) -> None:
+    with pytest.raises(ProofError, match=r"^batch scope field has the wrong type$"):
+        replace(SCOPE, close_epoch=epoch)  # type: ignore[arg-type]
+
+
+def test_reason_survives_pickling() -> None:
+    pickled = pickle.dumps(ProofError(ProofReason.POSITION))
+    error = pickle.loads(pickled)  # noqa: S301 (bytes made on the line above)
+    assert error.reason is ProofReason.POSITION
+    assert str(error) == "position is out of range"
+
+
+def test_free_text_is_not_a_reason() -> None:
+    """mypy refuses it too: the ignore below would be reported as unused otherwise."""
+    with pytest.raises(AttributeError):
+        ProofError("ab" * 32)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("epoch", [0, -1, 2**53])
 def test_close_epoch_is_refused(epoch: int) -> None:
     with pytest.raises(ProofError, match=r"^close_epoch is out of range$"):
         replace(SCOPE, close_epoch=epoch)

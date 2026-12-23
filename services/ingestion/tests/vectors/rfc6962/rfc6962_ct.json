@@ -1,7 +1,7 @@
 {
  "source": "https://github.com/transparency-dev/merkle",
  "commit": "6287513ca898db91fa5e4b151c7a4622714dac2c",
- "licence": "Apache-2.0, Copyright Google LLC",
+ "licence": "Apache-2.0, Copyright 2019 Google LLC. All Rights Reserved.",
  "files": [
   "testonly/constants.go",
   "testdata/inclusion/**/*.json"

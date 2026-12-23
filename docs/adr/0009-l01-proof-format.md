@@ -67,12 +67,14 @@ The exact inputs:
   integer in the leaf entry, so it has the `lp-c14n/1` integer limit.
 - **Lengths.** `batch_key`, `K_batch` and `salt_i` are exactly 32 bytes.
 - **Fingerprint.** `sha256:` followed by 64 lowercase hex characters. `hex(...)` is lowercase.
-- **Native key.** The `raw-frame/1` column entries of the key columns, in contract key order.
+- **Native key.** The `raw-frame/1` column entries of the key columns, concatenated in contract key
+  order, without the frame's body length and column count.
 - **Tree functions.** The root function takes the entries `entry_i` and applies the leaf prefix
   itself. The inclusion path and its check take the leaf hashes `leaf_i`.
-- **Tree size.** An inclusion path does not prove the size of the tree: the same path can fit two
-  sizes (leaf 0 verifies against a 4-leaf root with size 3 as well as 4). A verifier takes the size
-  and the root from the signed manifest (`record_count`, `merkle_root`), never from a bundle.
+- **Tree size.** An inclusion path does not prove the size of the tree: the same path fits many
+  sizes, every size that keeps the leaf's left/right pattern (leaf 0 of a 5-leaf tree verifies with
+  any size from 5 to 8, leaf 0 of 100 with 65 to 128). A verifier takes the size and the root from
+  the signed manifest (`record_count`, `merkle_root`), never from a bundle.
 
 Frozen vectors: `services/ingestion/tests/vectors/leaf_v1.json`.
 

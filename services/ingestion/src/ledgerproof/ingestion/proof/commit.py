@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from ledgerproof.core.canonical import MAX_SAFE_INTEGER, CanonicalizationError, canonical_bytes
-from ledgerproof.ingestion.proof.errors import ProofError
+from ledgerproof.ingestion.proof.errors import ProofError, ProofReason
 
 _KEY_BYTES: Final = 32
 # ``pos`` is a JSON integer in the leaf entry, so it has the canonical form's limit.
@@ -37,9 +37,21 @@ class BatchScope:
     cut_value: str
 
     def __post_init__(self) -> None:
-        if isinstance(self.close_epoch, bool) or not 1 <= self.close_epoch <= MAX_SAFE_INTEGER:
-            msg = "close_epoch is out of range"
-            raise ProofError(msg)
+        # Exact types: ``None``, a Decimal or a number would hash to a different preimage.
+        strings: tuple[object, ...] = (
+            self.tenant,
+            self.entity,
+            self.source,
+            self.ledger,
+            self.object,
+            self.period,
+            self.cut_kind,
+            self.cut_value,
+        )
+        if type(self.close_epoch) is not int or any(type(value) is not str for value in strings):
+            raise ProofError(ProofReason.SCOPE_TYPE)
+        if not 1 <= self.close_epoch <= MAX_SAFE_INTEGER:
+            raise ProofError(ProofReason.CLOSE_EPOCH_RANGE)
 
 
 def batch_key(scope: BatchScope) -> bytes:
@@ -59,20 +71,19 @@ def batch_key(scope: BatchScope) -> bytes:
             }
         )
     except CanonicalizationError:
-        msg = "batch scope has no canonical form"
-        raise ProofError(msg) from None
+        raise ProofError(ProofReason.SCOPE_FORM) from None
     return hashlib.sha256(body).digest()
 
 
 def batch_salt_message(batch_key: bytes) -> bytes:
     """What the KMS MACs to produce ``K_batch``."""
-    _require_32(batch_key, "batch key is not 32 bytes")
+    _require_32(batch_key, ProofReason.BATCH_KEY_LENGTH)
     return b"lp/l01/batch-salt/1" + batch_key
 
 
 def record_salt(k_batch: bytes, pos: int) -> bytes:
     """The salt of one record: opening it reveals nothing about its neighbours."""
-    _require_32(k_batch, "k_batch is not 32 bytes")
+    _require_32(k_batch, ProofReason.K_BATCH_LENGTH)
     _require_position(pos)
     return _mac(k_batch, b"lp/l01/salt/1" + pos.to_bytes(8, "big"))
 
@@ -83,11 +94,10 @@ def leaf_entry(salt: bytes, pos: int, native_key: bytes, schema: str, raw: bytes
     ``pos`` starts at 0 and is the leaf's index in the tree. ``schema`` is the schema
     fingerprint, ``sha256:`` and 64 lowercase hex characters.
     """
-    _require_32(salt, "salt is not 32 bytes")
+    _require_32(salt, ProofReason.SALT_LENGTH)
     _require_position(pos)
     if _FINGERPRINT.fullmatch(schema) is None:
-        msg = "schema fingerprint is malformed"
-        raise ProofError(msg)
+        raise ProofError(ProofReason.FINGERPRINT)
     return canonical_bytes(
         {
             "t": "lp/l01/leaf/1",
@@ -103,12 +113,11 @@ def _mac(key: bytes, message: bytes) -> bytes:
     return hmac.digest(key, message, "sha256")
 
 
-def _require_32(value: bytes, reason: str) -> None:
+def _require_32(value: bytes, reason: ProofReason) -> None:
     if len(value) != _KEY_BYTES:
         raise ProofError(reason)
 
 
 def _require_position(pos: int) -> None:
     if isinstance(pos, bool) or not 0 <= pos <= _MAX_POSITION:
-        msg = "position is out of range"
-        raise ProofError(msg)
+        raise ProofError(ProofReason.POSITION)

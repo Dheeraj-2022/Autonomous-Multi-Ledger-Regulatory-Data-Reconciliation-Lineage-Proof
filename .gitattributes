@@ -10,3 +10,4 @@
 *.mt940 binary
 evals/golden/v*/** binary
 libs/core/tests/vectors/** binary
+services/ingestion/tests/vectors/** binary

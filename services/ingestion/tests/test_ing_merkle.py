@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import tracemalloc
+from array import array
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
 
@@ -21,7 +23,8 @@ from ledgerproof.ingestion.proof.merkle import (
 )
 
 # Certificate Transparency vectors; the file names its source and commit.
-CT = json.loads((Path(__file__).parent / "vectors" / "rfc6962_ct.json").read_text(encoding="utf-8"))
+CT_FILE = Path(__file__).parent / "vectors" / "rfc6962" / "rfc6962_ct.json"
+CT = json.loads(CT_FILE.read_text(encoding="utf-8"))
 LEAF_INPUTS = [bytes.fromhex(h) for h in CT["leaf_inputs"]]
 ROOTS = [bytes.fromhex(h) for h in CT["roots_by_size"]]
 
@@ -44,13 +47,36 @@ def _flip(data: bytes) -> bytes:
     return bytes([data[0] ^ 1]) + data[1:]
 
 
+def _split(n: int) -> int:
+    """The largest power of two smaller than ``n``."""
+    k = 1
+    while k * 2 < n:
+        k *= 2
+    return k
+
+
+# RFC 9162 sections 2.1.1 and 2.1.3.1 written as the recursions they are: the oracle.
+def _mth(entries: list[bytes]) -> bytes:
+    if len(entries) == 1:
+        return _sha(b"\x00" + entries[0])
+    k = _split(len(entries))
+    return _sha(b"\x01" + _mth(entries[:k]) + _mth(entries[k:]))
+
+
+def _path(m: int, entries: list[bytes]) -> list[bytes]:
+    if len(entries) == 1:
+        return []
+    k = _split(len(entries))
+    if m < k:
+        return [*_path(m, entries[:k]), _mth(entries[k:])]
+    return [*_path(m - k, entries[k:]), _mth(entries[:k])]
+
+
 def _sides(index: int, size: int) -> list[str]:
-    """Which side each sibling is on, leaf upward: the recursion of RFC 9162 2.1.3.1."""
+    """Which side each sibling of ``_path`` is on, leaf upward."""
     if size == 1:
         return []
-    k = 1
-    while k * 2 < size:
-        k *= 2
+    k = _split(size)
     if index < k:
         return [*_sides(index, k), "right"]
     return [*_sides(index - k, size - k), "left"]
@@ -104,11 +130,14 @@ def test_every_path_reaches_the_public_root(index: int, size: int) -> None:
 @settings(max_examples=100, deadline=1000)
 @given(st.integers(1, 200), st.data())
 def test_every_leaf_proves_and_nothing_else_does(size: int, data: st.DataObject) -> None:
-    hashes = [leaf_hash(i.to_bytes(2, "big")) for i in range(size)]
-    root = merkle_root(i.to_bytes(2, "big") for i in range(size))
+    entries = [i.to_bytes(2, "big") for i in range(size)]
+    hashes = [leaf_hash(entry) for entry in entries]
+    root = merkle_root(iter(entries))
     index = data.draw(st.integers(0, size - 1), label="index")
     path = inclusion_path(hashes, index)
     leaf = hashes[index]
+    assert root == _mth(entries)
+    assert path == _path(index, entries)
     assert verify_inclusion(leaf, index, size, path, root)
 
     assert not verify_inclusion(_flip(leaf), index, size, path, root)
@@ -130,13 +159,19 @@ def test_every_leaf_proves_and_nothing_else_does(size: int, data: st.DataObject)
 def test_size_is_not_proved_by_a_path() -> None:
     """RFC 9162 2.1.3.2 takes the size from the signed tree head, never from the proof.
 
-    Leaf 0 has two right-hand siblings in a tree of 3 and of 4, so one path fits both.
+    Leaf 0 has two right-hand siblings in a tree of 3 and of 4, so one path fits both, and
+    leaf 0 of 5 has three in every tree of 5 to 8.
     """
     hashes = [leaf_hash(x) for x in (b"a", b"b", b"c", b"d")]
     root = merkle_root([b"a", b"b", b"c", b"d"])
     path = inclusion_path(hashes, 0)
     assert verify_inclusion(hashes[0], 0, 4, path, root)
     assert verify_inclusion(hashes[0], 0, 3, path, root)
+
+    five = [b"a", b"b", b"c", b"d", b"e"]
+    path = inclusion_path([leaf_hash(x) for x in five], 0)
+    fits = [n for n in range(1, 40) if verify_inclusion(hashes[0], 0, n, path, merkle_root(five))]
+    assert fits == [5, 6, 7, 8]
 
 
 @pytest.mark.parametrize(
@@ -158,6 +193,65 @@ def test_wrong_length_hashes_are_false(bad: bytes) -> None:
     assert verify_inclusion(hashes[0], 0, 2, [bad], root) is False
     assert verify_inclusion(hashes[0], 0, 2, [hashes[1]], bad) is False
     assert verify_inclusion(bad, 0, 1, [], bad) is False
+
+
+def _verify_untyped(**changed: object) -> bool:
+    """A good proof for leaf 0 of 2, with some arguments replaced as unchecked JSON might."""
+    hashes = [leaf_hash(x) for x in (b"a", b"b")]
+    given: dict[str, object] = {
+        "leaf_hash": hashes[0],
+        "index": 0,
+        "size": 2,
+        "path": [hashes[1]],
+        "root": merkle_root([b"a", b"b"]),
+    }
+    return verify_inclusion(**{**given, **changed})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [None, "a" * 32, 32, [0] * 32, array("I", range(32))])
+def test_hash_of_the_wrong_type_is_false(bad: object) -> None:
+    assert _verify_untyped() is True
+    assert _verify_untyped(leaf_hash=bad) is False
+    assert _verify_untyped(path=[bad]) is False
+    assert _verify_untyped(root=bad) is False
+
+
+def test_wide_memoryview_is_measured_in_bytes() -> None:
+    """32 elements of four bytes each are 128 bytes, not one hash."""
+    wide = memoryview(array("I", range(32)))
+    assert len(wide) == 32
+    assert _verify_untyped(leaf_hash=wide) is False
+    assert _verify_untyped(path=[wide]) is False
+    assert verify_inclusion(wide, 0, 1, [], wide) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("view", [bytearray, memoryview, lambda h: memoryview(h).cast("I")])
+def test_other_byte_buffers_are_compared_as_bytes(
+    view: Callable[[bytes], bytearray | memoryview],
+) -> None:
+    a, b = leaf_hash(b"a"), leaf_hash(b"b")
+    root = merkle_root([b"a", b"b"])
+    assert _verify_untyped(leaf_hash=view(a), path=[view(b)], root=view(root)) is True
+    assert verify_inclusion(view(a), 0, 1, [], view(a)) is True  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["index", "size"])
+@pytest.mark.parametrize("bad", [None, "0", 0.0, 2.0, True, False])
+def test_index_or_size_of_the_wrong_type_is_false(name: str, bad: object) -> None:
+    assert _verify_untyped(**{name: bad}) is False
+
+
+def test_true_is_not_index_one() -> None:
+    hashes = [leaf_hash(x) for x in (b"a", b"b")]
+    root = merkle_root([b"a", b"b"])
+    assert verify_inclusion(hashes[1], 1, 2, [hashes[0]], root) is True
+    assert verify_inclusion(hashes[1], True, 2, [hashes[0]], root) is False
+
+
+@pytest.mark.parametrize("path", [None, 7, "a" * 32, {}])
+def test_path_that_is_not_a_list_is_false(path: object) -> None:
+    assert _verify_untyped(path=path) is False
+    assert _verify_untyped(path=path, size=1, root=leaf_hash(b"a")) is False
 
 
 @pytest.mark.parametrize(("count", "index"), [(0, 0), (3, -1), (3, 3)])

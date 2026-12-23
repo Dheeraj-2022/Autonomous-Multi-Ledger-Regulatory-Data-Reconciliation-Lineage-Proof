@@ -10,7 +10,7 @@ import hashlib
 from collections.abc import Iterable, Sequence
 from typing import Final
 
-from ledgerproof.ingestion.proof.errors import ProofError
+from ledgerproof.ingestion.proof.errors import ProofError, ProofReason
 
 _HASH_BYTES: Final = 32
 
@@ -28,8 +28,7 @@ def merkle_root(entries: Iterable[bytes]) -> bytes:
 def inclusion_path(leaf_hashes: Sequence[bytes], index: int) -> list[bytes]:
     """The sibling hashes from leaf ``index`` up to the root (RFC 9162 section 2.1.3.1)."""
     if not 0 <= index < len(leaf_hashes):
-        msg = "leaf index is outside the tree"
-        raise ProofError(msg)
+        raise ProofError(ProofReason.LEAF_INDEX)
     path: list[bytes] = []
     start, end = 0, len(leaf_hashes)
     while end - start > 1:
@@ -49,13 +48,22 @@ def verify_inclusion(
 ) -> bool:
     """RFC 9162 section 2.1.3.2. Anything wrong or malformed is ``False``, never an error.
 
-    ``size`` and ``root`` must come from the signed tree head: the same path can fit two
+    The arguments may come from unchecked input, so their types are checked too.
+    ``size`` and ``root`` must come from the signed tree head: the same path fits many
     sizes, so a successful check does not prove the size.
     """
-    if not 0 <= index < size or any(len(node) != _HASH_BYTES for node in (leaf_hash, *path)):
+    if type(index) is not int or type(size) is not int or not 0 <= index < size:
         return False
-    fn, sn, result = index, size - 1, leaf_hash
-    for sibling in path:
+    given: object = path
+    if not isinstance(given, Sequence) or isinstance(given, str | bytes):
+        return False
+    nodes = [_as_hash(node) for node in (leaf_hash, root, *path)]
+    hashes = [node for node in nodes if node is not None]
+    if len(hashes) != len(nodes):
+        return False
+    result, expected, *siblings = hashes
+    fn, sn = index, size - 1
+    for sibling in siblings:
         if sn == 0:
             return False
         if fn & 1 or fn == sn:
@@ -65,7 +73,15 @@ def verify_inclusion(
         else:
             result = _node_hash(result, sibling)
         fn, sn = fn >> 1, sn >> 1
-    return sn == 0 and result == root
+    return sn == 0 and result == expected
+
+
+def _as_hash(value: object) -> bytes | None:
+    """The 32 bytes of a byte buffer, or ``None``. Length is counted in bytes, not elements."""
+    if not isinstance(value, bytes | bytearray | memoryview):
+        return None
+    view = memoryview(value)
+    return view.tobytes() if view.nbytes == _HASH_BYTES else None
 
 
 def _node_hash(left: bytes, right: bytes) -> bytes:
