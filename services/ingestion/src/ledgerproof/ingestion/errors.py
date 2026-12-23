@@ -1,0 +1,53 @@
+"""Typed errors. A message holds a reason code and identifiers, never a data value."""
+
+from __future__ import annotations
+
+import re
+from enum import StrEnum
+
+# Identifiers reach object-store paths, database rows and Temporal history.
+_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+UNSAFE_ID = "<unsafe>"
+
+
+def is_safe_identifier(text: str) -> bool:
+    """ASCII letters, digits, ``. _ -``; starts alphanumeric; at most 64; never ``..``."""
+    return _IDENTIFIER.fullmatch(text) is not None and ".." not in text
+
+
+class ReasonCode(StrEnum):
+    """Why something was refused or failed. Later tasks add their own codes."""
+
+    AMOUNT_UNREPRESENTABLE = "AMOUNT_UNREPRESENTABLE"
+    CURRENCY_MALFORMED = "CURRENCY_MALFORMED"
+    IDENTIFIER_UNSAFE = "IDENTIFIER_UNSAFE"
+    CLOSE_EPOCH_INVALID = "CLOSE_EPOCH_INVALID"
+    ILLEGAL_TRANSITION = "ILLEGAL_TRANSITION"
+    KEY_NOT_UNIQUE = "KEY_NOT_UNIQUE"
+    SPANS_DO_NOT_TILE = "SPANS_DO_NOT_TILE"
+    DECODER_CRASHED = "DECODER_CRASHED"
+    DECODER_TIMEOUT = "DECODER_TIMEOUT"
+    DECODER_OVERSIZE = "DECODER_OVERSIZE"
+    CREDENTIAL_CAN_WRITE = "CREDENTIAL_CAN_WRITE"
+    CUT_LOST = "CUT_LOST"
+    CUT_VIOLATED = "CUT_VIOLATED"
+    SOURCE_HOST_CRASHED = "SOURCE_HOST_CRASHED"
+
+
+class IngestError(Exception):
+    """A Layer 01 failure.
+
+    Pass identifiers only. An id name or value that is not a safe identifier is replaced by
+    ``UNSAFE_ID``, and the exception being handled, whose text may hold a source value, is
+    left out of the traceback.
+    """
+
+    def __init__(self, code: ReasonCode, /, **ids: str) -> None:
+        self.code = code
+        self.ids = {_shown(name): _shown(value) for name, value in ids.items()}
+        super().__init__(" ".join([code.value, *(f"{k}={v}" for k, v in self.ids.items())]))
+        self.__suppress_context__ = True
+
+
+def _shown(text: str) -> str:
+    return text if is_safe_identifier(text) else UNSAFE_ID
