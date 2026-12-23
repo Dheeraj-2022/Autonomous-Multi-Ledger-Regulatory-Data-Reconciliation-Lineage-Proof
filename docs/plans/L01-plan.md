@@ -85,7 +85,7 @@ tools/gates/l01.py   tools/bench_record_core.py
 services/ingestion/record-core/                   Rust, only if Task 12 passes
 ```
 
-New runtime dependencies, each with its reason: `psycopg` 3.3.10 (Postgres metadata and the PostgreSQL source; LGPL-3.0, used unmodified); `boto3` 1.45.7 (S3 with Object Lock and conditional writes); `cryptography` 51.0.1 (AES-GCM and ECDSA); `temporalio` 1.38.0 (workflows). `pyarrow`, `duckdb`, `pydantic` and `jsonschema` are already locked. Import contracts keep each driver in its own module: `boto3` only in `store/`, `psycopg` only in `store/` and `connectors/`, and any later source driver only in `connectors/`.
+New runtime dependencies, each with its reason: `psycopg` 3.3.10 (Postgres metadata and the PostgreSQL source; LGPL-3.0, used unmodified); `boto3` 1.45.7 (S3 with Object Lock and conditional writes); `cryptography` 51.0.1 (AES-GCM and ECDSA); `temporalio` 1.38.0 (workflows). `pyarrow`, `duckdb`, `pydantic`, `jsonschema` and `pyyaml` (reads the YAML source contracts) are already locked. Import contracts keep each driver in its own module: `boto3` only in `store/`, `psycopg` only in `store/` and `connectors/`, and any later source driver only in `connectors/`.
 
 ## 4. Data contracts
 
@@ -458,13 +458,14 @@ Scope, interfaces and tests are fixed here. Steps come in each phase's own plan 
 
 ## 7. Gate commands
 
-After every task, run these four groups **at the same time**. They share no state:
+After every task, run these groups **at the same time**. They share no state. The last one needs `make up up-L01` and applies from Task 5 on:
 
 ```bash
 uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen lint-imports --no-cache
 uv run --frozen mypy
-uv run --frozen pytest services/ingestion services/workflows -m "not slow" -v
+uv run --frozen pytest services/ingestion services/workflows -m "not slow and not integration_l01" -v
 uv run --frozen python -m tools.semgrep
+uv run --frozen pytest services/ingestion services/workflows -m "integration_l01 and not slow" -v
 ```
 
 At the end of each phase and before any pull request, in this order, with output streamed to `out/gates/L01-gate.log`:
