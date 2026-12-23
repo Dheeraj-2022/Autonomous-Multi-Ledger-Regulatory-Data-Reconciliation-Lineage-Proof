@@ -1,0 +1,23 @@
+# Schema contract of the simulated general ledger. The frame's column order is this field order.
+object: journal_lines
+version: 1
+native_key: [entry_id, line_no]
+fields:
+  - {name: entry_id, type: text, nullable: false, pii_class: INTERNAL}
+  - {name: line_no, type: integer, nullable: false, pii_class: INTERNAL}
+  - {name: legal_entity, type: text, nullable: false, pii_class: INTERNAL, role: entity}
+  - {name: ledger, type: text, nullable: false, pii_class: INTERNAL, role: ledger}
+  - {name: period, type: text, nullable: false, pii_class: PUBLIC, role: period}
+  - {name: account, type: text, nullable: false, pii_class: INTERNAL, role: account}
+  - {name: currency, type: text, nullable: false, pii_class: PUBLIC, role: currency}
+  - {name: side, type: text, nullable: false, pii_class: PUBLIC, role: side}
+  - name: amount
+    type: amount
+    nullable: false
+    scale: null
+    currency_field: currency
+    pii_class: INTERNAL
+    role: amount
+  - {name: posting_date, type: date, nullable: false, pii_class: INTERNAL}
+  # Free text: no pii_class, so it loads as SENSITIVE.
+  - {name: description, type: text, nullable: true}

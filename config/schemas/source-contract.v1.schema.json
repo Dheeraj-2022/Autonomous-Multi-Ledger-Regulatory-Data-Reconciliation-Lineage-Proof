@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "source-contract.v1",
+  "description": "The schema contract of one source object. The fingerprint is computed, never written here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["object", "version", "fields", "native_key"],
+  "properties": {
+    "object": { "$ref": "#/$defs/identifier" },
+    "version": { "type": "integer", "minimum": 1 },
+    "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/field" } },
+    "native_key": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/identifier" }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "nullable"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "type": { "enum": ["text", "integer", "amount", "date"] },
+        "nullable": { "type": "boolean" },
+        "scale": { "type": ["integer", "null"], "minimum": 0, "maximum": 38 },
+        "currency_field": { "anyOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }] },
+        "pii_class": { "enum": ["PUBLIC", "INTERNAL", "SENSITIVE", "PERSONAL"] },
+        "role": {
+          "enum": ["entity", "ledger", "period", "account", "currency", "side", "amount", null]
+        }
+      },
+      "if": { "properties": { "type": { "const": "amount" } } },
+      "then": {
+        "required": ["currency_field"],
+        "properties": { "currency_field": { "type": "string" } }
+      }
+    }
+  }
+}
