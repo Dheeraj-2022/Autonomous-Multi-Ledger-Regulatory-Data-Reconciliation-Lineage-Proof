@@ -1,1 +1,1 @@
-"""Ingestion service: raw blob capture and canonical ledger rows. Empty until its layer."""
+"""Layer 01: source connectivity and trusted ingestion."""

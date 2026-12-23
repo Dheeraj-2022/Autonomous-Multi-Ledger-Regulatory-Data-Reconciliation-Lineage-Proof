@@ -1,10 +1,22 @@
 [project]
 name = "ledgerproof-ingestion"
 version = "0.1.0"
-description = "Ingestion service: raw blob capture and canonical ledger rows. Empty until its layer."
+description = "Layer 01: source connectivity and trusted ingestion."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "boto3==1.45.7",
+    "cryptography==51.0.1",
+    "duckdb==2.0.1",
+    "jsonschema>=4.26.0",
+    "ledgerproof-core",
+    # binary: ships libpq, which Windows and slim images do not provide
+    "psycopg[binary]==3.3.10",
+    "pyarrow==26.0.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "temporalio==1.38.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
@@ -12,3 +24,6 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "ledgerproof.ingestion"
+
+[tool.uv.sources]
+ledgerproof-core = { workspace = true }

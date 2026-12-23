@@ -4,6 +4,9 @@
 * Strict set (money, hash, oracle-check and policy paths): 100 % lines AND 100 % branches.
   A strict file that exists on disk but is missing from the report fails, because it
   was never imported by any test. A strict file not yet written is ignored until it lands.
+* Stack-only set (``STACK_ONLY``): modules only the L01 stack can exercise. ``make test``
+  prints them without counting them; ``gate-L01`` runs every L01 test together and holds each
+  one to 90 % (``evaluate_stack_only``). A strict file can never be on this list.
 
 Usage: ``python -m tools.coverage_gate [--report coverage.json] [--strict-only]``
 """
@@ -33,6 +36,42 @@ STRICT_FILES: tuple[str, ...] = (
     "services/api/src/ledgerproof/api/readers/integrity.py",
 )
 
+# A trailing "/" lists every Python file below that directory.
+_INGESTION = "services/ingestion/src/ledgerproof/ingestion"
+STACK_ONLY: tuple[str, ...] = (
+    f"{_INGESTION}/connectors/",
+    f"{_INGESTION}/store/metadata.py",
+    f"{_INGESTION}/store/objects.py",
+    f"{_INGESTION}/store/migrate.py",
+)
+
+
+def is_stack_only(rel: str, stack_only: Sequence[str]) -> bool:
+    return any(rel.startswith(e) if e.endswith("/") else rel == e for e in stack_only)
+
+
+def stack_only_files(entry: str) -> list[str]:
+    """The files in the repository that one ``STACK_ONLY`` entry names."""
+    if not entry.endswith("/"):
+        return [entry] if _exists_in_repo(entry) else []
+    return sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / entry).rglob("*.py"))
+
+
+def _strict_on_stack_only(strict: Sequence[str], stack_only: Sequence[str]) -> list[str]:
+    return [
+        f"{rel}: a strict module cannot be on the stack-only list"
+        for rel in strict
+        if is_stack_only(rel, stack_only)
+    ]
+
+
+def _counts(summary: Mapping[str, int]) -> tuple[int, int]:
+    """Covered and total lines+branches."""
+    return (
+        summary["covered_lines"] + summary.get("covered_branches", 0),
+        summary["num_statements"] + summary.get("num_branches", 0),
+    )
+
 
 def _exists_in_repo(rel: str) -> bool:
     return (ROOT / rel).is_file()
@@ -48,6 +87,7 @@ def evaluate(
     *,
     strict: Sequence[str] | None = None,
     strict_only: bool = False,
+    stack_only: Sequence[str] | None = None,
     exists: Callable[[str], bool] = _exists_in_repo,
 ) -> list[str]:
     """Return human-readable failures (empty list == gate passes).
@@ -55,11 +95,13 @@ def evaluate(
     ``strict`` defaults to the module-level ``STRICT_FILES`` resolved at call time.
     """
     strict = STRICT_FILES if strict is None else strict
+    stack_only = STACK_ONLY if stack_only is None else stack_only
     summaries = _summaries(report)
-    failures: list[str] = []
+    failures = _strict_on_stack_only(strict, stack_only)
     if not strict_only:
-        covered = sum(s["covered_lines"] + s.get("covered_branches", 0) for s in summaries.values())
-        total = sum(s["num_statements"] + s.get("num_branches", 0) for s in summaries.values())
+        counted = [_counts(s) for p, s in summaries.items() if not is_stack_only(p, stack_only)]
+        covered = sum(c for c, _ in counted)
+        total = sum(t for _, t in counted)
         if total and covered * 100 < MIN_TOTAL_PERCENT * total:
             failures.append(
                 f"total coverage {covered}/{total} lines+branches is below {MIN_TOTAL_PERCENT}%"
@@ -80,6 +122,35 @@ def evaluate(
     return failures
 
 
+def evaluate_stack_only(
+    report: Mapping[str, Any],
+    *,
+    strict: Sequence[str] | None = None,
+    stack_only: Sequence[str] | None = None,
+    files: Callable[[str], list[str]] = stack_only_files,
+) -> list[str]:
+    """Failures for the stack-only modules, on a report from all L01 tests run together.
+
+    Each file is held to 90 % by itself, so a well covered one cannot hide another.
+    """
+    strict = STRICT_FILES if strict is None else strict
+    stack_only = STACK_ONLY if stack_only is None else stack_only
+    summaries = _summaries(report)
+    failures = _strict_on_stack_only(strict, stack_only)
+    for rel in (f for entry in stack_only for f in files(entry)):
+        summary = summaries.get(rel)
+        if summary is None:
+            failures.append(f"{rel}: exists but has no coverage data (never imported by tests)")
+            continue
+        covered, total = _counts(summary)
+        if covered * 100 < MIN_TOTAL_PERCENT * total:
+            failures.append(
+                f"{rel}: stack-only module at {covered}/{total} lines+branches "
+                f"is below {MIN_TOTAL_PERCENT}%"
+            )
+    return failures
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.coverage_gate")
     parser.add_argument("--report", default="coverage.json")
@@ -89,7 +160,12 @@ def main(argv: list[str] | None = None) -> int:
     if not path.is_file():
         print(f"coverage report not found: {path} (run `make test`)", file=sys.stderr)
         return 2
-    failures = evaluate(json.loads(path.read_text(encoding="utf-8")), strict_only=args.strict_only)
+    report = json.loads(path.read_text(encoding="utf-8"))
+    failures = evaluate(report, strict_only=args.strict_only)
+    for rel, summary in _summaries(report).items():
+        if is_stack_only(rel, STACK_ONLY):
+            covered, total = _counts(summary)
+            print(f"coverage gate: not counted here (gate-L01): {rel} {covered}/{total}")
     for failure in failures:
         print(f"COVERAGE GATE FAIL: {failure}")
     if not failures:

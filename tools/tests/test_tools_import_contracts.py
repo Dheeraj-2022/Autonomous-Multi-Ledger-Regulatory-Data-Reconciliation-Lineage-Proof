@@ -67,7 +67,7 @@ def _canary(tmp_path: Path, files: dict[str, str], section: str = AGENT_SECTION)
 def test_real_contracts_are_all_kept() -> None:
     proc = _run(ROOT / ".importlinter", pythonpath=ROOT, cwd=ROOT)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "0 broken" in proc.stdout
+    assert "13 kept, 0 broken" in proc.stdout
     for contract in (
         "agents-no-db-drivers",
         "core-is-leaf",
@@ -79,6 +79,9 @@ def test_real_contracts_are_all_kept() -> None:
         "generator-independent",
         "verify-own-reader",
         "api-read-only",
+        "l01-driver-isolation",
+        "l01-verify-standalone",
+        "l01-no-llm",
     ):
         assert _real_config().has_section(f"importlinter:contract:{contract}")
 
@@ -232,3 +235,166 @@ def test_independence_contracts_pass_a_clean_tree(tmp_path: Path, author: str) -
     config = _canary(tmp_path, files, INDEPENDENCE[author])
     proc = _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+L01_DRIVERS = "importlinter:contract:l01-driver-isolation"
+L01_VERIFY = "importlinter:contract:l01-verify-standalone"
+L01_NO_LLM = "importlinter:contract:l01-no-llm"
+
+L01_PACKAGES = (
+    "core",
+    "testing",
+    "mcp_tools",
+    "ingestion",
+    "matcher",
+    "investigator",
+    "policy",
+    "lineage",
+    "api",
+    "workflows",
+)
+
+
+def _l01_tree(planted: dict[str, str]) -> dict[str, str]:
+    """Every root package plus the ingestion skeleton, then the planted modules."""
+    files = {f"ledgerproof/{name}/__init__.py": "" for name in L01_PACKAGES}
+    for sub in ("proof", "connectors", "store"):
+        files[f"ledgerproof/ingestion/{sub}/__init__.py"] = ""
+    for rel in planted:
+        parts = rel.split("/")
+        for depth in range(3, len(parts)):
+            files.setdefault("/".join([*parts[:depth], "__init__.py"]), "")
+    return {**files, **planted}
+
+
+def _lint_l01(
+    tmp_path: Path, planted: dict[str, str], section: str
+) -> subprocess.CompletedProcess[str]:
+    config = _canary(tmp_path, _l01_tree(planted), section)
+    return _run(config, pythonpath=tmp_path / "src", cwd=tmp_path)
+
+
+def _assert_broken(proc: subprocess.CompletedProcess[str], chain: str) -> None:
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "BROKEN" in proc.stdout, proc.stdout + proc.stderr
+    assert chain in " ".join(proc.stdout.split()), proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("module", "driver"),
+    [
+        # siblings that do not exist yet are covered too
+        ("ingestion.capture.leak", "psycopg"),
+        ("ingestion.activities", "boto3"),
+        ("ingestion.capture.leak", "botocore"),
+        ("ingestion.decode.leak", "oracledb"),
+        ("ingestion.proof.leak", "psycopg"),
+        # an allowed module is allowed its own drivers only
+        ("ingestion.store.leak", "oracledb"),
+        ("ingestion.connectors.leak", "boto3"),
+        ("ingestion.connectors.leak", "botocore"),
+    ],
+)
+def test_l01_driver_isolation_bites(tmp_path: Path, module: str, driver: str) -> None:
+    rel = "ledgerproof/" + module.replace(".", "/") + ".py"
+    proc = _lint_l01(tmp_path, {rel: f"import {driver}\n"}, L01_DRIVERS)
+    _assert_broken(proc, f"ledgerproof.{module} -> {driver}")
+
+
+def test_l01_driver_isolation_follows_indirect_imports(tmp_path: Path) -> None:
+    planted = {
+        "ledgerproof/ingestion/capture/leak.py": "import ledgerproof.lineage.db\n",
+        "ledgerproof/lineage/db.py": "import psycopg\n",
+    }
+    proc = _lint_l01(tmp_path, planted, L01_DRIVERS)
+    _assert_broken(proc, "ledgerproof.lineage.db -> psycopg")
+
+
+def test_l01_driver_isolation_passes_the_allowed_imports(tmp_path: Path) -> None:
+    planted = {
+        "ledgerproof/ingestion/connectors/postgres.py": "import psycopg\nimport oracledb\n",
+        "ledgerproof/ingestion/connectors/sql/deep.py": "from psycopg import rows\n",
+        "ledgerproof/ingestion/store/metadata.py": "import psycopg\n",
+        "ledgerproof/ingestion/store/objects.py": "import boto3\nimport botocore.config\n",
+        "ledgerproof/ingestion/store/aws/deep.py": "import boto3\n",
+        # reaching a driver through the module that owns it is the intended route
+        "ledgerproof/ingestion/capture/ok.py": "import ledgerproof.ingestion.store.objects\n",
+    }
+    proc = _lint_l01(tmp_path, planted, L01_DRIVERS)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize(
+    "imported",
+    [
+        "ledgerproof.ingestion.store",
+        "ledgerproof.ingestion.connectors",
+        "ledgerproof.ingestion.capture.seal",  # added by a later task
+        "ledgerproof.ingestion.types",
+        "ledgerproof.testing",
+        "ledgerproof.lineage",
+        "ledgerproof.workflows",
+    ],
+)
+def test_l01_verify_standalone_bites(tmp_path: Path, imported: str) -> None:
+    planted = {"ledgerproof/ingestion/proof/leak.py": f"import {imported}\n"}
+    if imported.endswith((".seal", ".types")):  # plain modules, not packages of the tree
+        planted[imported.replace(".", "/") + ".py"] = ""
+    proc = _lint_l01(tmp_path, planted, L01_VERIFY)
+    _assert_broken(proc, f"ledgerproof.ingestion.proof.leak -> {imported}")
+
+
+def test_l01_verify_standalone_passes_core_and_its_own_modules(tmp_path: Path) -> None:
+    planted = {
+        "ledgerproof/ingestion/proof/merkle.py": "import hashlib\nimport ledgerproof.core\n",
+        "ledgerproof/ingestion/proof/cli.py": "from ledgerproof.ingestion.proof import merkle\n",
+    }
+    proc = _lint_l01(tmp_path, planted, L01_VERIFY)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+MODEL_SDKS = (
+    "anthropic",
+    "openai",
+    "google",
+    "vertexai",
+    "mistralai",
+    "cohere",
+    "ollama",
+    "litellm",
+    "langchain",
+    "langchain_core",
+    "langchain_openai",
+    "langchain_anthropic",
+    "langgraph",
+    "transformers",
+    "llama_cpp",
+    "vllm",
+    "claude_agent_sdk",
+)
+
+
+@pytest.mark.parametrize("sdk", MODEL_SDKS)
+def test_l01_no_llm_forbids_every_model_sdk(sdk: str) -> None:
+    assert sdk in _real_config()[L01_NO_LLM]["forbidden_modules"].split()
+
+
+@pytest.mark.parametrize(
+    ("module", "sdk"),
+    [
+        ("ingestion.activities", "anthropic"),
+        ("ingestion.capture.leak", "openai"),
+        ("ingestion.proof.leak", "langgraph"),
+        ("ingestion.store.leak", "litellm"),
+    ],
+)
+def test_l01_no_llm_bites(tmp_path: Path, module: str, sdk: str) -> None:
+    rel = "ledgerproof/" + module.replace(".", "/") + ".py"
+    proc = _lint_l01(tmp_path, {rel: f"import {sdk}\n"}, L01_NO_LLM)
+    _assert_broken(proc, f"ledgerproof.{module} -> {sdk}")
+
+
+def test_l01_no_llm_bites_on_the_google_namespace(tmp_path: Path) -> None:
+    planted = {"ledgerproof/ingestion/capture/leak.py": "import google.generativeai\n"}
+    proc = _lint_l01(tmp_path, planted, L01_NO_LLM)
+    _assert_broken(proc, "ledgerproof.ingestion.capture.leak -> google")

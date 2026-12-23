@@ -126,3 +126,101 @@ def test_main_missing_report_is_an_error(
 ) -> None:
     assert coverage_gate.main(["--report", str(tmp_path / "nope.json")]) == 2
     assert "not found" in capsys.readouterr().err
+
+
+PKG = "services/ingestion/src/ledgerproof/ingestion"
+CONNECTOR = f"{PKG}/connectors/postgres.py"
+OBJECTS = f"{PKG}/store/objects.py"
+
+
+def _listed(entry: str) -> list[str]:
+    """A repository holding one file in the listed directory and each listed file."""
+    return [f"{entry}postgres.py"] if entry.endswith("/") else [entry]
+
+
+def test_stack_only_modules_are_counted_by_gate_l01() -> None:
+    report = _report({"tools/x.py": _file(10, 10), CONNECTOR: _file(100, 0), OBJECTS: _file(10, 0)})
+    # `make test` has no L01 stack: the stack-only modules do not count against its total.
+    assert coverage_gate.evaluate(report, strict=(), exists=_exists_all) == []
+    # gate-L01 runs every L01 test together and holds each of those modules to 90 %.
+    stack_only = (f"{PKG}/connectors/", OBJECTS)
+    failures = coverage_gate.evaluate_stack_only(report, stack_only=stack_only, files=_listed)
+    assert failures == [
+        f"{CONNECTOR}: stack-only module at 0/100 lines+branches is below 90%",
+        f"{OBJECTS}: stack-only module at 0/10 lines+branches is below 90%",
+    ]
+    covered = _report({CONNECTOR: _file(8, 7, 2, 2), OBJECTS: _file(10, 9)})
+    assert coverage_gate.evaluate_stack_only(covered, stack_only=stack_only, files=_listed) == []
+
+
+def test_a_well_covered_stack_only_module_cannot_hide_another() -> None:
+    report = _report({CONNECTOR: _file(1000, 1000), OBJECTS: _file(10, 8)})
+    failures = coverage_gate.evaluate_stack_only(
+        report, stack_only=(CONNECTOR, OBJECTS), files=_listed
+    )
+    assert failures == [f"{OBJECTS}: stack-only module at 8/10 lines+branches is below 90%"]
+
+
+def test_stack_only_module_on_disk_but_absent_from_report_fails() -> None:
+    failures = coverage_gate.evaluate_stack_only(_report({}), stack_only=(OBJECTS,), files=_listed)
+    assert failures == [f"{OBJECTS}: exists but has no coverage data (never imported by tests)"]
+
+
+def test_stack_only_module_not_yet_written_is_ignored() -> None:
+    assert (
+        coverage_gate.evaluate_stack_only(
+            _report({}), stack_only=(OBJECTS, f"{PKG}/connectors/"), files=lambda _e: []
+        )
+        == []
+    )
+
+
+def test_stack_only_list_names_the_modules_that_need_the_l01_stack() -> None:
+    assert set(coverage_gate.STACK_ONLY) >= {
+        f"{PKG}/connectors/",
+        f"{PKG}/store/metadata.py",
+        OBJECTS,
+        f"{PKG}/store/migrate.py",
+    }
+
+
+def test_no_strict_file_is_on_the_stack_only_list() -> None:
+    assert [
+        rel
+        for rel in coverage_gate.STRICT_FILES
+        if coverage_gate.is_stack_only(rel, coverage_gate.STACK_ONLY)
+    ] == []
+
+
+@pytest.mark.parametrize("entry", [OBJECTS, f"{PKG}/store/"])
+def test_a_strict_module_listed_as_stack_only_fails_both_gates(entry: str) -> None:
+    report = _report({OBJECTS: _file(10, 10)})
+    expected = f"{OBJECTS}: a strict module cannot be on the stack-only list"
+    assert expected in coverage_gate.evaluate(
+        report, strict=(OBJECTS,), stack_only=(entry,), exists=_exists_all
+    )
+    assert expected in coverage_gate.evaluate_stack_only(
+        report, strict=(OBJECTS,), stack_only=(entry,), files=lambda _e: []
+    )
+
+
+def test_stack_only_files_lists_a_directory_and_a_file_that_exist() -> None:
+    assert coverage_gate.stack_only_files("tools/gates/") == [
+        "tools/gates/__init__.py",
+        "tools/gates/l00.py",
+    ]
+    assert coverage_gate.stack_only_files("tools/coverage_gate.py") == ["tools/coverage_gate.py"]
+    assert coverage_gate.stack_only_files("tools/nope.py") == []
+    assert coverage_gate.stack_only_files("tools/nope/") == []
+
+
+def test_main_reports_stack_only_modules_without_counting_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(coverage_gate, "STRICT_FILES", ())
+    path = tmp_path / "coverage.json"
+    path.write_text(
+        json.dumps(_report({"tools/x.py": _file(10, 10), OBJECTS: _file(100, 3)})), encoding="utf-8"
+    )
+    assert coverage_gate.main(["--report", str(path)]) == 0
+    assert f"not counted here (gate-L01): {OBJECTS} 3/100" in capsys.readouterr().out

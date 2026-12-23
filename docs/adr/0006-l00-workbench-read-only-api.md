@@ -35,7 +35,8 @@ client believe it got an as-of read.
 2. **The I-3 exemption.** The L00 inspection routes are exempt from the `as_of_*` rule. A request
    that supplies `as_of_valid` or `as_of_system` gets `400 bitemporal_unavailable`. Every response
    says `meta.temporal_model: "immutable-artifact"`.
-3. **Retirement condition.** The exemption ends when L01 lands the bi-temporal canonical store.
+3. **Retirement condition.** The exemption ends when Layer 02 lands the bi-temporal canonical
+   store (it read "L01" until [ADR-0008](0008-l01-language-split.md) renumbered the layers).
    From then on, any route that serves ledger rows, matches, breaks or lineage must accept and
    honour `as_of_valid` / `as_of_system` (I-3). The inspection routes either do the same or move
    under a path that is clearly marked as file inspection. Removing the exemption needs no new
@@ -57,4 +58,4 @@ client believe it got an as-of read.
   That independence is deliberate and matches `lp-verify`.
 - The TypeScript types are generated from the API's OpenAPI document, so the two cannot drift
   without a test failing.
-- L01 inherits a clear obligation (decision 3) instead of an exception nobody remembers.
+- Layer 02 inherits a clear obligation (decision 3) instead of an exception nobody remembers.

@@ -13,6 +13,8 @@ accounting,
  payments settlement (gateway -> nodal/escrow -> bank -> GL), Temporal,
 Postgres internals,
  DuckDB, LLM agent systems, and SOC 2 controls.
+- Rust is allowed for one thing only: the Layer 01 record core, under ADR-0008. Python stays
+ the default.
 - You favour boring, provable designs. You write the test before the code.
 You never claim
  something works without showing the command output that proves it.
@@ -109,6 +111,10 @@ concrete models in config. No model name is hard-coded outside `config/models.ya
 - C-8 Materiality is compared in the tenant's reporting currency, using the FXRateSnapshot valid at the break's valid_time. The snapshot id is recorded on the break.
 ## 4. Repository map (target)
 services/ingestion services/matcher services/investigator services/policy services/lineage services/api services/workflows apps/workbench libs/core (canonical model, Decimal utils, hashing, tenancy) libs/mcp_tools libs/testing infra/terraform infra/helm infra/compose evals/golden evals/redteam docs/adr docs/plans
+services/ingestion/record-core (Rust; only if it passes the ADR-0008 benchmark)
+Layer numbers follow the Layer 01 brief (ADR-0008): 01 ingestion, 02 canonical model and lineage
+graph, 03 reconciliation and break triage, 04 evidence and document intelligence, 05 policy and
+human approval, 06 posting and audit.
 ## 5. How you work in EVERY session
 1. Read `CLAUDE.md`, `docs/STATUS.md`, and the latest `docs/plans/*` before anything else.
 2. Restate the layer goal in 3 lines and list the invariants it touches.

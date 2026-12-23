@@ -298,3 +298,16 @@ def test_ci_test_job_uses_the_ci_hypothesis_profile(workflow: dict[str, Any]) ->
     assert job["env"]["HYPOTHESIS_PROFILE"] == "ci"
     conftest = (ROOT / "conftest.py").read_text(encoding="utf-8")
     assert 'register_profile(\n    "ci",' in conftest
+
+
+def test_l01_stack_tests_are_selected_only_by_their_own_target() -> None:
+    """`make check` and `gate-L00` must never need the L01 stack."""
+    recipes = (ROOT / "Makefile").read_text(encoding="utf-8")
+    selections = re.findall(r'pytest -m (?:"([^"]+)"|(\S+))', recipes)
+    markers = [quoted or bare for quoted, bare in selections]
+    assert markers == [
+        "not integration and not slow and not integration_l01",
+        "integration",
+        "integration_l01",
+        "slow",
+    ]

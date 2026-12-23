@@ -166,3 +166,69 @@ forbidden_modules =
     ledgerproof.testing.chaos_generator
     ledgerproof.testing.golden
     ledgerproof.testing.casebook
+
+[importlinter:contract:l01-driver-isolation]
+name = L01: drivers only in ingestion.connectors (oracledb, psycopg) and ingestion.store (psycopg, boto3)
+type = forbidden
+source_modules =
+    ledgerproof.ingestion
+forbidden_modules =
+    oracledb
+    psycopg
+    boto3
+    botocore
+; An ignored line is a driver's one allowed home. `**` does not match the package itself.
+ignore_imports =
+    ledgerproof.ingestion.connectors -> oracledb
+    ledgerproof.ingestion.connectors.** -> oracledb
+    ledgerproof.ingestion.connectors -> psycopg
+    ledgerproof.ingestion.connectors.** -> psycopg
+    ledgerproof.ingestion.store -> psycopg
+    ledgerproof.ingestion.store.** -> psycopg
+    ledgerproof.ingestion.store -> boto3
+    ledgerproof.ingestion.store.** -> boto3
+    ledgerproof.ingestion.store -> botocore
+    ledgerproof.ingestion.store.** -> botocore
+; Most of these modules do not exist yet, so an unmatched line is expected.
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:l01-verify-standalone]
+name = L01: the offline proof checker (ingestion.proof) imports no other ledgerproof code but core
+type = forbidden
+source_modules =
+    ledgerproof.ingestion.proof
+; `ingestion.*` covers siblings added later; import-linter skips the proof package itself.
+forbidden_modules =
+    ledgerproof.ingestion.*
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    ledgerproof.workflows
+
+[importlinter:contract:l01-no-llm]
+name = L01: ingestion imports no model SDK
+type = forbidden
+source_modules =
+    ledgerproof.ingestion
+forbidden_modules =
+    anthropic
+    claude_agent_sdk
+    openai
+    google
+    vertexai
+    mistralai
+    cohere
+    ollama
+    litellm
+    langchain
+    langchain_core
+    langchain_openai
+    langchain_anthropic
+    langgraph
+    transformers
+    llama_cpp
+    vllm

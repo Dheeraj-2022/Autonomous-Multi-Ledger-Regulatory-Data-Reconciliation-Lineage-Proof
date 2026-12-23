@@ -9,7 +9,7 @@
 UV := uv run --frozen
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00 scale-L00
+.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-integration-L01 test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00 scale-L00
 
 help: ## list targets
 	$(UV) python -m tools.make_help Makefile
@@ -41,12 +41,15 @@ typecheck: ## mypy --strict and tsc --noEmit
 	$(UV) python -m tools.ts typecheck
 
 test: ## unit + property tests, then coverage gate (>= 90%, money/hash/oracle paths 100%), then workbench vitest
-	$(UV) pytest -m "not integration and not slow" --cov --cov-report=json:coverage.json --cov-report=term
+	$(UV) pytest -m "not integration and not slow and not integration_l01" --cov --cov-report=json:coverage.json --cov-report=term
 	$(UV) python -m tools.coverage_gate --report coverage.json
 	$(UV) python -m tools.ts test
 
 test-integration: ## integration tests against the running stack (needs `make up`)
 	$(UV) pytest -m integration
+
+test-integration-L01: ## Layer 01 tests that need the L01 stack
+	$(UV) pytest -m integration_l01
 
 test-slow: ## long-running scale tests (not part of check)
 	$(UV) pytest -m slow
