@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -282,3 +283,25 @@ def test_the_l01_compose_file_holds_the_roles_one_shot_and_passes_the_policy() -
     assert check_compose.is_oneshot(roles)
     base = check_compose.load_compose(ROOT / check_compose.COMPOSE_FILE)
     assert roles["image"] == base["services"]["postgres"]["image"]
+
+
+def test_the_l01_bucket_one_shot_uses_the_pinned_minio_image() -> None:
+    compose = check_compose.load_compose(ROOT / "infra/compose/docker-compose.l01.yml")
+    init = compose["services"]["minio-l01-init"]
+    base = check_compose.load_compose(ROOT / check_compose.COMPOSE_FILE)
+    assert check_compose.is_oneshot(init)
+    assert init["image"] == base["services"]["minio"]["image"]
+
+
+def test_the_application_s3_policy_allows_no_delete_and_no_bypass() -> None:
+    path = ROOT / "infra/compose/minio/lpi-app-policy.json"
+    statements = json.loads(path.read_text(encoding="utf-8"))["Statement"]
+    assert {s["Effect"] for s in statements} == {"Allow"}
+    assert {action for s in statements for action in s["Action"]} == {
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:ListBucket",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:PutObjectRetention",
+    }

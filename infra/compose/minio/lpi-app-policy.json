@@ -1,0 +1,30 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketObjectLockConfiguration"],
+      "Resource": [
+        "arn:aws:s3:::ledgerproof-raw",
+        "arn:aws:s3:::ledgerproof-published",
+        "arn:aws:s3:::ledgerproof-proofs",
+        "arn:aws:s3:::ledgerproof-l01-test"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:PutObjectRetention"
+      ],
+      "Resource": [
+        "arn:aws:s3:::ledgerproof-raw/*",
+        "arn:aws:s3:::ledgerproof-published/*",
+        "arn:aws:s3:::ledgerproof-proofs/*",
+        "arn:aws:s3:::ledgerproof-l01-test/*"
+      ]
+    }
+  ]
+}

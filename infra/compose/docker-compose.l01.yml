@@ -25,3 +25,21 @@ services:
     volumes:
       - ./postgres/ingest:/ingest:ro
     entrypoint: ["psql", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-f", "/ingest/roles.sql"]
+
+  # Layer 01 buckets (Object Lock) and the application's user, which is granted neither delete
+  # nor governance bypass. KNOWN GAP: this MinIO lets it lift a governance lock anyway (see
+  # test_ing_objects.py). A rerunnable one-shot; the L00 buckets are left as they are.
+  minio-l01-init:
+    restart: "no"
+    labels:
+      ledgerproof.oneshot: "true"
+    image: cgr.dev/chainguard/minio:latest@sha256:8f5871e8b468f4495c6c25abd7823e8b41dd8e74eb3c6befc0447a22bcb24ad5
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER:?run make up}:${MINIO_ROOT_PASSWORD:?run make up}@minio:9000
+      LPI_S3_SECRET: ${LPI_S3_SECRET:?run make up-L01}
+    volumes:
+      - ./minio:/l01:ro
+    entrypoint: ["sh", "/l01/l01-init.sh"]

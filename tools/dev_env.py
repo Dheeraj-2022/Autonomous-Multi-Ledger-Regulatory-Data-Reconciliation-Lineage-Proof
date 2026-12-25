@@ -39,6 +39,8 @@ _GENERATORS: Final[dict[str, Callable[[], str]]] = {
     "ENCRYPTION_KEY": lambda: secrets.token_hex(32),  # Langfuse requires 64 hex chars
     "LANGFUSE_INIT_PROJECT_PUBLIC_KEY": lambda: "pk-lf-" + secrets.token_hex(16),
     "LANGFUSE_INIT_PROJECT_SECRET_KEY": lambda: "sk-lf-" + secrets.token_hex(16),
+    "LPI_S3_SECRET": lambda: secrets.token_hex(20),  # MinIO takes at most 40 characters
+    "LPI_DEV_KMS_SEED": lambda: secrets.token_hex(32),  # DevKms takes exactly 32 bytes
 }
 GENERATED: Final = tuple(_GENERATORS)
 

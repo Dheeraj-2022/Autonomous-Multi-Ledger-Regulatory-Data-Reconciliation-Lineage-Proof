@@ -113,7 +113,7 @@ exclude = ["^tools/semgrep/rules/"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]  # no stubs exist; only inject/manifest.py and verify read parquet
-module = ["pyarrow", "pyarrow.*", "reportlab", "reportlab.*"]
+module = ["pyarrow", "pyarrow.*", "reportlab", "reportlab.*", "boto3", "boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

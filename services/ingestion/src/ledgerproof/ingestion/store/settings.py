@@ -1,6 +1,6 @@
-"""Connection settings for the L01 databases, read from the local stack's ``.env``.
+"""Connection settings for the L01 databases and object store, from the local stack's ``.env``.
 
-The result is a ``SecretStr``: its repr hides the password, so it cannot leak through a log
+A secret is a ``SecretStr``: its repr hides the password, so it cannot leak through a log
 line or a traceback. Production supplies its own DSN; only the local stack and the tests use
 this module.
 """
@@ -8,6 +8,7 @@ this module.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -26,6 +27,29 @@ _PASSWORD_KEYS: Final = {
 }
 _PORT_KEY: Final = "LP_POSTGRES_PORT"
 _DEFAULT_PORT: Final = "55432"  # as in docker-compose.yml
+S3_USER: Final = "lpi-app"  # granted no delete: infra/compose/minio
+_S3_ENV_NAME: Final = "LPI_S3_SECRET"
+_S3_PORT_KEY: Final = "LP_MINIO_PORT"
+_DEFAULT_S3_PORT: Final = "9000"  # as in docker-compose.yml
+
+
+@dataclass(frozen=True)
+class S3Access:
+    """Where the object store is, and whose credentials to use."""
+
+    endpoint_url: str
+    access_key: str
+    secret_key: SecretStr
+
+
+def s3_access(env_file: Path = ENV_FILE) -> S3Access:
+    """The application user on the local stack's MinIO."""
+    values = _read(env_file)
+    secret = values.get(_S3_ENV_NAME, "")
+    if not secret:
+        raise IngestError(ReasonCode.ENV_FILE_INVALID, role=S3_USER)
+    port = os.environ.get(_S3_PORT_KEY) or values.get(_S3_PORT_KEY) or _DEFAULT_S3_PORT
+    return S3Access(f"http://127.0.0.1:{port}", S3_USER, SecretStr(secret))
 
 
 def database_dsn(*, role: str, database: str, env_file: Path = ENV_FILE) -> SecretStr:

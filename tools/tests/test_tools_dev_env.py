@@ -121,3 +121,35 @@ def test_init_adds_the_ingest_passwords_and_keeps_every_old_line(tmp_path: Path)
     assert set(result.created) == set(added)
     assert [line for line in old if line not in new] == []
     assert len(new) == len(old) + len(added)
+
+
+def test_init_generates_the_object_store_secret_and_the_dev_kms_seed(tmp_path: Path) -> None:
+    path = tmp_path / ".env"
+    dev_env.init(path)
+    values = read_env(path)
+    # MinIO takes a secret key of at most 40 characters; the seed is 32 bytes.
+    assert re.fullmatch(r"[0-9a-f]{40}", values["LPI_S3_SECRET"])
+    assert re.fullmatch(r"[0-9a-f]{64}", values["LPI_DEV_KMS_SEED"])
+
+
+def test_init_adds_the_landing_secrets_and_keeps_every_old_line(tmp_path: Path) -> None:
+    """Stored chunks are wrapped under the seed: an existing value must never change."""
+    path = tmp_path / ".env"
+    dev_env.init(path)
+    added = ("LPI_S3_SECRET", "LPI_DEV_KMS_SEED")
+    old = [
+        line
+        for line in path.read_bytes().splitlines(keepends=True)
+        if not line.startswith(tuple(f"{name}=".encode() for name in added))
+    ]
+    path.write_bytes(b"".join(old))
+
+    result = dev_env.init(path)
+    content = path.read_bytes()
+
+    new = content.splitlines(keepends=True)
+    assert set(result.created) == set(added)
+    assert [line for line in old if line not in new] == []
+    assert len(new) == len(old) + len(added)
+    assert dev_env.init(path).created == ()
+    assert path.read_bytes() == content
