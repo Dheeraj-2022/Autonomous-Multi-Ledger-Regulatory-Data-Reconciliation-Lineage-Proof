@@ -19,6 +19,7 @@ lp-chaos = "ledgerproof.testing.chaos_generator.cli:main"
 lp-golden = "ledgerproof.testing.golden.cli:main"
 lp-oracle = "ledgerproof.testing.oracle.cli:main"
 lp-verify = "ledgerproof.testing.verify.cli:main"
+lpi-sim = "ledgerproof.testing.bank_simulator.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
