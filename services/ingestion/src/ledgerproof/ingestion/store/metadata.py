@@ -33,6 +33,8 @@ _CHAIN_FETCH: Final = 500
 _REFUSALS: Final = {
     "LP001": ReasonCode.ILLEGAL_TRANSITION,
     "LP003": ReasonCode.AUDIT_PAYLOAD_REFUSED,
+    "LP005": ReasonCode.AUDIT_KEY_CONFLICT,
+    "23503": ReasonCode.PARENT_ROW_MISSING,
 }
 
 
@@ -44,7 +46,11 @@ class RunKey:
 
 @dataclass(frozen=True, slots=True)
 class RunVersion:
-    """A run's state as of the two times asked. ``system_to`` is None while it is current."""
+    """A run's state as of the two times asked.
+
+    ``system_to`` is None if nothing had replaced it by ``as_of_system``. ``system_from`` is
+    when the row was inserted, which is a little before it was committed and visible.
+    """
 
     run: RunKey
     seq: int
@@ -122,7 +128,10 @@ class MetadataStore:
         byte_count: int,
         valid_from: datetime,
     ) -> bool:
-        """Checkpoint a durable chunk. False when this chunk key was already recorded."""
+        """Checkpoint a durable chunk. False when this same chunk was already recorded.
+
+        ``CHUNK_CONFLICT`` means the key is taken by a chunk that differs.
+        """
         row = (
             self._tenant,
             checked_identifier(legal_entity),
@@ -142,22 +151,32 @@ class MetadataStore:
                 " ON CONFLICT (tenant_id, chunk_key) DO NOTHING",
                 row,
             )
-            return cursor.rowcount == 1
+            if cursor.rowcount == 1:
+                return True
+            stored = connection.execute(
+                "SELECT legal_entity, batch_key, partition_no, content_sha256, record_count,"
+                " byte_count FROM ingest.chunk WHERE chunk_key = %s",
+                (chunk_key.hex(),),
+            ).fetchone()
+        # row is the tenant, then the stored columns with the key second, then valid_from.
+        if stored != (row[1], *row[3:8]):
+            raise IngestError(ReasonCode.CHUNK_CONFLICT)
+        return False
 
     def current_run(
         self, run: RunKey, *, as_of_valid: datetime, as_of_system: datetime
     ) -> RunVersion | None:
         """The run's latest event that was both in effect and recorded by the times given."""
         parameters = (
+            checked_identifier(run.run_id),
             _aware(as_of_valid),
             _aware(as_of_system),
-            checked_identifier(run.run_id),
             checked_identifier(run.legal_entity),
         )
         with self._transaction() as connection:
             row = connection.execute(
                 "SELECT seq, state, valid_from, system_from, system_to"
-                " FROM ingest.run_current(%s, %s) WHERE run_id = %s AND legal_entity = %s",
+                " FROM ingest.run_version(%s, %s, %s) WHERE legal_entity = %s",
                 parameters,
             ).fetchone()
         if row is None:
@@ -172,16 +191,21 @@ class MetadataStore:
             system_to=None if system_to is None else system_to.astimezone(UTC),
         )
 
-    def append_audit(self, kind: str, payload: Mapping[str, CanonicalValue]) -> str:
+    def append_audit(
+        self, kind: str, payload: Mapping[str, CanonicalValue], *, event_key: bytes
+    ) -> str:
         """Append to the tenant's chain and return the row hash (I-5).
 
-        ``payload["t"]`` must be ``lp/audit/<kind>/<version>``. A repeated call appends
-        again: the chain records events, not state.
+        ``payload["t"]`` must be ``lp/audit/<kind>/<version>``. ``event_key`` is a SHA-256 that
+        identifies the event, derived from its content so that a retry computes it again (I-4).
+        A known key returns the hash already recorded; with another payload it is refused
+        with ``AUDIT_KEY_CONFLICT``.
         """
         body = canonical_bytes(payload)
         with self._transaction() as connection:
             row = connection.execute(
-                "SELECT audit.append(%s, %s)", (checked_identifier(kind), body)
+                "SELECT audit.append(%s, %s, %s)",
+                (checked_identifier(kind), body, event_key.hex()),
             ).fetchone()
         assert row is not None  # noqa: S101 (a scalar SELECT returns one row)
         return str(row[0])

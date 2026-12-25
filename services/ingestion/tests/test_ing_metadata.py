@@ -15,6 +15,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 
@@ -83,8 +84,19 @@ def store(tenant: TenantId) -> MetadataStore:
     return MetadataStore(dsn("ingest_app"), tenant)
 
 
-def new_run() -> RunKey:
-    return RunKey(legal_entity=ENTITY, run_id=str(uuid7()))
+def new_run(tenant: TenantId) -> RunKey:
+    """A run with its parent rows; the store has no method that writes them yet."""
+    run = RunKey(legal_entity=ENTITY, run_id=str(uuid7()))
+    common = {"tenant_id": tenant, "legal_entity": ENTITY, "valid_from": T0}
+    with session("ingest_app", tenant) as app:
+        app.execute(
+            "INSERT INTO ingest.close_epoch"
+            " (tenant_id, legal_entity, source_id, ledger, period, close_epoch, valid_from)"
+            " VALUES (%s, %s, 'sim_gl', 'GL', '2026-11', 1, %s) ON CONFLICT DO NOTHING",
+            (tenant, ENTITY, T0),
+        )
+        insert(app, "ingest.run", {**common, **SEEDS["ingest.run"], "run_id": run.run_id})
+    return run
 
 
 def tables() -> list[str]:
@@ -180,7 +192,7 @@ def seed_every_table(tenant: TenantId) -> None:
         for table, values in SEEDS.items():
             common = {"tenant_id": tenant, "legal_entity": "IN01", "valid_from": T0}
             insert(app, table, {**common, **values})
-    store(tenant).append_audit("blob", {"t": "lp/audit/blob/1"})
+    append(store(tenant), {"t": "lp/audit/blob/1"})
 
 
 def count(connection: psycopg.Connection, table: str) -> int:
@@ -203,7 +215,8 @@ def changes(table: str) -> list[sql.Composed]:
     return [
         sql.SQL("UPDATE {0} SET {1} = {1}").format(name, column),
         sql.SQL("DELETE FROM {}").format(name),
-        sql.SQL("TRUNCATE {}").format(name),
+        # CASCADE, or a referenced table is refused for its foreign keys before the trigger.
+        sql.SQL("TRUNCATE {} CASCADE").format(name),
     ]
 
 
@@ -253,6 +266,7 @@ def test_app_role_holds_only_select_and_insert_and_no_direct_audit_insert() -> N
     assert {name for name, allowed in functions if allowed} == {
         "audit.append",
         "ingest.run_current",
+        "ingest.run_version",
     }
 
 
@@ -429,7 +443,7 @@ def refused(metadata: MetadataStore, run: RunKey, seq: int, state: RunState) -> 
 
 def test_illegal_transition_is_rejected_by_the_database(tenant: TenantId) -> None:
     metadata = store(tenant)
-    run = new_run()
+    run = new_run(tenant)
     illegal = ReasonCode.ILLEGAL_TRANSITION
     assert refused(metadata, run, 1, RunState.PINNED) is illegal  # must start DETECTED
     assert refused(metadata, run, 2, RunState.PINNED) is illegal  # nothing before it
@@ -466,7 +480,7 @@ def test_every_pair_of_states_is_judged_as_the_python_table_says(tenant: TenantI
     metadata = store(tenant)
     for before, states in path.items():
         for after in RunState:
-            run = new_run()
+            run = new_run(tenant)
             drive(metadata, run, states)
             legal = after in LEGAL_TRANSITIONS[before]
             if before is RunState.FAILED:
@@ -477,7 +491,7 @@ def test_every_pair_of_states_is_judged_as_the_python_table_says(tenant: TenantI
 
 def test_a_failed_run_resumes_only_where_it_stopped(tenant: TenantId) -> None:
     metadata = store(tenant)
-    run = new_run()
+    run = new_run(tenant)
     drive(metadata, run, [RunState.DETECTED, RunState.PINNED, RunState.EXTRACTING])
     metadata.append_event(run, 4, RunState.FAILED, valid_from=T0)
     for elsewhere in (RunState.DETECTED, RunState.PINNED, RunState.LANDED, RunState.HELD):
@@ -488,7 +502,7 @@ def test_a_failed_run_resumes_only_where_it_stopped(tenant: TenantId) -> None:
 
 
 def test_two_writers_cannot_both_append_the_same_sequence(tenant: TenantId) -> None:
-    run = new_run()
+    run = new_run(tenant)
     store(tenant).append_event(run, 1, RunState.DETECTED, valid_from=T0)
     barrier = threading.Barrier(2)
 
@@ -513,7 +527,7 @@ def test_python_and_sql_transition_tables_agree() -> None:
 
 def test_as_of_system_returns_the_earlier_state(tenant: TenantId) -> None:
     metadata = store(tenant)
-    run = new_run()
+    run = new_run(tenant)
     clock = SystemClock()
 
     def now_in_database() -> datetime:
@@ -523,11 +537,22 @@ def test_as_of_system_returns_the_earlier_state(tenant: TenantId) -> None:
         stamp: datetime = row[0]
         return stamp
 
+    def everyone(as_of_system: datetime) -> list[tuple[object, ...]]:
+        with session("ingest_app", tenant) as app:
+            return app.execute(
+                "SELECT * FROM ingest.run_current(%s, %s)", (later, as_of_system)
+            ).fetchall()
+
+    later = clock.now() + timedelta(hours=1)
     nothing_yet = now_in_database()
     metadata.append_event(run, 1, RunState.DETECTED, valid_from=T0)
     after_first = now_in_database()
+    then = metadata.current_run(run, as_of_valid=later, as_of_system=after_first)
+    all_then = everyone(after_first)
     metadata.append_event(run, 2, RunState.PINNED, valid_from=T0 + timedelta(hours=1))
-    later = clock.now() + timedelta(hours=1)
+    assert metadata.current_run(run, as_of_valid=later, as_of_system=after_first) == then
+    assert everyone(after_first) == all_then
+    assert all_then[0][-1] is None
 
     assert metadata.current_run(run, as_of_valid=later, as_of_system=nothing_yet) is None
     first = metadata.current_run(run, as_of_valid=later, as_of_system=after_first)
@@ -536,19 +561,20 @@ def test_as_of_system_returns_the_earlier_state(tenant: TenantId) -> None:
     assert second is not None
     assert (first.seq, first.state) == (1, RunState.DETECTED)
     assert (second.seq, second.state) == (2, RunState.PINNED)
-    assert first.system_to == second.system_from
+    assert first.system_to is None  # nothing had replaced it yet
     assert second.system_to is None
     assert second.run == run
     # The valid-time axis, on its own.
     early = metadata.current_run(run, as_of_valid=T0, as_of_system=later)
     assert early is not None
     assert early.state is RunState.DETECTED
+    assert early.system_to == second.system_from  # known by then to have been replaced
     before = T0 - timedelta(seconds=1)
     assert metadata.current_run(run, as_of_valid=before, as_of_system=later) is None
 
 
 def test_run_current_hides_other_tenants(tenant: TenantId) -> None:
-    run = new_run()
+    run = new_run(tenant)
     store(tenant).append_event(run, 1, RunState.DETECTED, valid_from=T0)
     later = SystemClock().now() + timedelta(hours=1)
     other = store(TenantId(f"t-{uuid7().hex}"))
@@ -562,9 +588,9 @@ def test_a_time_without_a_zone_is_refused(tenant: TenantId, naive: str) -> None:
     times = {"valid_from": T0, "as_of_valid": T0, "as_of_system": T0, naive: bad}
     valid_from = times.pop("valid_from")
     call = (
-        partial(metadata.append_event, new_run(), 1, RunState.DETECTED, valid_from=valid_from)
+        partial(metadata.append_event, new_run(tenant), 1, RunState.DETECTED, valid_from=valid_from)
         if naive == "valid_from"
-        else partial(metadata.current_run, new_run(), **times)
+        else partial(metadata.current_run, new_run(tenant), **times)
     )
     with pytest.raises(IngestError) as caught:
         call()
@@ -622,6 +648,14 @@ def test_an_unsafe_tenant_is_refused() -> None:
 # ------------------------------------------------------------------------------ audit chain
 
 
+def key_of(payload: Mapping[str, object]) -> bytes:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).digest()
+
+
+def append(metadata: MetadataStore, payload: Mapping[str, str | int], kind: str = "blob") -> str:
+    return metadata.append_audit(kind, payload, event_key=key_of(payload))
+
+
 def chain(tenant: TenantId) -> list[tuple[int, str, bytes, str, str, str]]:
     with session("ingest_app", tenant) as app:
         return app.execute(
@@ -634,7 +668,7 @@ def test_append_audit_follows_the_hash_formula(tenant: TenantId) -> None:
     metadata = store(tenant)
     assert metadata.chain_is_intact()  # empty
     payloads = [{"t": "lp/audit/blob/1", "n": n, "who": "é"} for n in (1, 2)]
-    hashes = [metadata.append_audit("blob", payload) for payload in payloads]
+    hashes = [append(metadata, payload) for payload in payloads]
 
     rows = chain(tenant)
     previous = ZEROS
@@ -653,7 +687,7 @@ def test_audit_chain_does_not_fork(tenant: TenantId) -> None:
     def append_many(worker: int) -> None:
         metadata = store(tenant)
         for n in range(25):
-            metadata.append_audit("blob", {"t": "lp/audit/blob/1", "worker": worker, "n": n})
+            append(metadata, {"t": "lp/audit/blob/1", "worker": worker, "n": n})
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(append_many, range(8)))
@@ -698,7 +732,7 @@ def edit_as_owner(tenant: TenantId, assignment: str, value: object) -> None:
 def test_audit_chain_detects_an_edited_row(tenant: TenantId, column: str, value: object) -> None:
     metadata = store(tenant)
     for n in (1, 2, 3):
-        metadata.append_audit("blob", {"t": "lp/audit/blob/1", "n": n})
+        append(metadata, {"t": "lp/audit/blob/1", "n": n})
     assert metadata.chain_is_intact()
     edit_as_owner(tenant, column, value)
     assert metadata.chain_is_intact() is False
@@ -717,7 +751,7 @@ def test_a_noncanonical_payload_breaks_the_chain_even_when_the_hashes_fit(
     tenant: TenantId, payload: bytes
 ) -> None:
     with session("ingest_app", tenant) as app:
-        app.execute("SELECT audit.append('blob', %s)", (payload,))
+        app.execute("SELECT audit.append('blob', %s, %s)", (payload, HEX))
     assert store(tenant).chain_is_intact() is False
 
 
@@ -742,7 +776,7 @@ def test_the_database_refuses_a_bad_audit_payload(
         pytest.raises(psycopg.DatabaseError) as caught,
         session("ingest_app", tenant) as app,
     ):
-        app.execute("SELECT audit.append(%s, %s)", (kind, payload))
+        app.execute("SELECT audit.append(%s, %s, %s)", (kind, payload, HEX))
     assert caught.value.sqlstate == "LP003"
     assert chain(tenant) == []
 
@@ -753,13 +787,13 @@ def test_audit_append_needs_a_tenant(setting: str | None) -> None:
         pytest.raises(psycopg.DatabaseError) as caught,
         session("ingest_app", setting) as app,
     ):
-        app.execute("SELECT audit.append('blob', %s)", (b'{"t":"lp/audit/blob/1"}',))
+        app.execute("SELECT audit.append('blob', %s, %s)", (b'{"t":"lp/audit/blob/1"}', HEX))
     assert caught.value.sqlstate == "LP004"
 
 
 def test_append_audit_reports_a_refusal_by_reason_code(tenant: TenantId) -> None:
     with pytest.raises(IngestError) as caught:
-        store(tenant).append_audit("blob", {"t": "lp/audit/manifest/1", "secret": "sentinel"})
+        append(store(tenant), {"t": "lp/audit/manifest/1", "secret": "sentinel"})
     assert caught.value.code is ReasonCode.AUDIT_PAYLOAD_REFUSED
     assert "sentinel" not in str(caught.value)
     assert json.dumps(chain(tenant)) == "[]"
@@ -869,3 +903,272 @@ def test_settings_take_the_port_override_and_hide_the_password(
     monkeypatch.setenv("LP_POSTGRES_PORT", "6002")
     built = database_dsn(role="ingest_app", database=TEST_DATABASE, env_file=path)
     assert "port=6002" in built.get_secret_value()
+
+
+# ------------------------------------------------------------------------------ exact amounts
+
+
+def insert_total(tenant: TenantId, unscaled: Decimal | int) -> None:
+    """A control total under a fresh run and batch."""
+    run = new_run(tenant)
+    common = {"tenant_id": tenant, "legal_entity": ENTITY, "valid_from": T0}
+    with session("ingest_app", tenant) as app:
+        insert(app, "ingest.batch", {**common, **SEEDS["ingest.batch"], "run_id": run.run_id})
+        total = {**SEEDS["ingest.control_total"], "run_id": run.run_id, "unscaled": unscaled}
+        insert(app, "ingest.control_total", {**common, **total})
+
+
+@pytest.mark.parametrize("amount", [0, -110, 10**38 - 1, -(10**38 - 1)])
+def test_a_whole_amount_of_38_digits_is_stored_exactly(tenant: TenantId, amount: int) -> None:
+    insert_total(tenant, Decimal(amount))
+    with session("ingest_app", tenant) as app:
+        stored = app.execute("SELECT unscaled FROM ingest.control_total").fetchall()
+    assert stored == [(Decimal(amount),)]
+
+
+@pytest.mark.parametrize(
+    "amount",
+    ["110.5", "-0.4", "1E+38", "-1E+38", "NaN", "Infinity"],
+)
+def test_an_amount_that_would_need_rounding_is_refused(tenant: TenantId, amount: str) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation):
+        insert_total(tenant, Decimal(amount))
+
+
+def test_no_numeric_column_carries_a_rounding_type_modifier() -> None:
+    with session("ingest_owner") as owner:
+        rows = owner.execute(
+            "SELECT n.nspname || '.' || c.relname || '.' || a.attname, t.typname,"
+            " a.atttypmod, t.typtypmod FROM pg_attribute a"
+            " JOIN pg_class c ON c.oid = a.attrelid"
+            " JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_type t ON t.oid = a.atttypid"
+            " WHERE n.nspname IN ('ingest', 'audit') AND c.relkind = 'r' AND a.attnum > 0"
+            " AND COALESCE(NULLIF(t.typbasetype, 0), t.oid) = 'numeric'::regtype"
+        ).fetchall()
+    assert rows == [("ingest.control_total.unscaled", "unscaled_amount", -1, -1)]
+
+
+# ------------------------------------------------------------------------------ idempotent audit
+
+
+def test_a_retried_audit_append_adds_nothing(tenant: TenantId) -> None:
+    metadata = store(tenant)
+    payload: dict[str, str | int] = {"t": "lp/audit/blob/1", "n": 1}
+    first = append(metadata, payload)
+    append(metadata, {"t": "lp/audit/blob/1", "n": 2})
+    assert append(metadata, payload) == first
+    assert len(chain(tenant)) == 2
+    assert metadata.chain_is_intact()
+
+
+def test_an_event_key_reused_for_another_payload_is_refused(tenant: TenantId) -> None:
+    metadata = store(tenant)
+    metadata.append_audit("blob", {"t": "lp/audit/blob/1", "n": 1}, event_key=b"\x05" * 32)
+    others: list[tuple[str, dict[str, str | int]]] = [
+        ("blob", {"t": "lp/audit/blob/1", "n": 2}),
+        ("manifest", {"t": "lp/audit/manifest/1", "n": 1}),
+    ]
+    for kind, payload in others:
+        with pytest.raises(IngestError) as caught:
+            metadata.append_audit(kind, payload, event_key=b"\x05" * 32)
+        assert caught.value.code is ReasonCode.AUDIT_KEY_CONFLICT
+    assert len(chain(tenant)) == 1
+
+
+def test_racing_retries_add_one_row(tenant: TenantId) -> None:
+    barrier = threading.Barrier(8)
+
+    def retry(_: int) -> str:
+        metadata = store(tenant)
+        barrier.wait(timeout=30)
+        return append(metadata, {"t": "lp/audit/blob/1"})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        hashes = set(pool.map(retry, range(8)))
+    assert len(hashes) == 1
+    assert len(chain(tenant)) == 1
+
+
+def test_an_event_key_belongs_to_one_tenant(tenant: TenantId) -> None:
+    other = TenantId(f"t-{uuid7().hex}")
+    payload: dict[str, str | int] = {"t": "lp/audit/blob/1"}
+    append(store(tenant), payload)
+    append(store(other), payload)
+    assert len(chain(tenant)) == 1
+    assert len(chain(other)) == 1
+
+
+def test_an_event_key_that_is_not_a_digest_is_refused(tenant: TenantId) -> None:
+    with pytest.raises(IngestError) as caught:
+        store(tenant).append_audit("blob", {"t": "lp/audit/blob/1"}, event_key=b"short")
+    assert caught.value.code is ReasonCode.AUDIT_PAYLOAD_REFUSED
+    assert chain(tenant) == []
+
+
+# ------------------------------------------------------------------------------ referential links
+
+
+CHILDREN = [
+    "ingest.run",
+    "ingest.run_event",
+    "ingest.batch",
+    "ingest.control_total",
+    "ingest.completeness_verdict",
+    "ingest.snapshot",
+    "ingest.quarantine_item",
+]
+
+
+def row_of(table: str, tenant: TenantId, **changes: object) -> dict[str, object]:
+    common = {"tenant_id": tenant, "legal_entity": "IN01", "valid_from": T0}
+    return {**common, **SEEDS[table], **changes}
+
+
+@pytest.mark.parametrize("table", CHILDREN)
+def test_a_row_without_its_parent_is_refused(tenant: TenantId, table: str) -> None:
+    with (
+        pytest.raises(psycopg.errors.ForeignKeyViolation),
+        session("ingest_app", tenant) as app,
+    ):
+        insert(app, table, row_of(table, tenant))
+
+
+@pytest.mark.parametrize("table", CHILDREN[1:])
+def test_a_parent_of_another_tenant_or_entity_does_not_count(tenant: TenantId, table: str) -> None:
+    seed_every_table(tenant)
+    other = TenantId(f"t-{uuid7().hex}")
+    # Keys that no seeded row holds, so that only the parent link can refuse the row.
+    fresh: dict[str, object] = {}
+    if table == "ingest.run_event":
+        fresh["run_id"] = new_run(tenant).run_id  # a run with no event yet
+    if table == "ingest.batch":
+        fresh["object_name"] = "other"
+    for writer, changes in ((other, {}), (tenant, {"legal_entity": "US01"})):
+        with (
+            pytest.raises(psycopg.errors.ForeignKeyViolation),
+            session("ingest_app", writer) as app,
+        ):
+            insert(app, table, row_of(table, writer, **fresh, **changes))
+
+
+def test_a_snapshot_cannot_name_another_epoch_than_its_run(tenant: TenantId) -> None:
+    seed_every_table(tenant)
+    with (
+        pytest.raises(psycopg.errors.ForeignKeyViolation),
+        session("ingest_app", tenant) as app,
+    ):
+        insert(app, "ingest.snapshot", row_of("ingest.snapshot", tenant, period="2026-12"))
+
+
+def test_an_event_for_an_unknown_run_is_refused_by_reason_code(tenant: TenantId) -> None:
+    run = RunKey(legal_entity=ENTITY, run_id=str(uuid7()))
+    code = refused(store(tenant), run, 1, RunState.DETECTED)
+    assert code is ReasonCode.PARENT_ROW_MISSING
+
+
+# ------------------------------------------------------------------------------ run_version
+
+
+def test_run_version_looks_only_at_its_run(tenant: TenantId) -> None:
+    metadata = store(tenant)
+    wanted, other = new_run(tenant), new_run(tenant)
+    drive(metadata, wanted, [RunState.DETECTED])
+    drive(metadata, other, [RunState.DETECTED, RunState.PINNED])
+    later = SystemClock().now() + timedelta(hours=1)
+    with session("ingest_app", tenant) as app:
+        rows = app.execute(
+            "SELECT legal_entity, seq, state FROM ingest.run_version(%s, %s, %s)",
+            (wanted.run_id, later, later),
+        ).fetchall()
+        app.execute("SELECT set_config('enable_seqscan', 'off', true)")
+        plan = app.execute(
+            "EXPLAIN SELECT * FROM ingest.run_version(%s, %s, %s)", (wanted.run_id, later, later)
+        ).fetchall()
+    assert rows == [("IN01", 1, "DETECTED")]
+    # The run is part of the index lookup, not a filter over the tenant's whole history.
+    conditions = [line for (line,) in plan if "Index Cond" in line]
+    assert any("run_id" in line for line in conditions), plan
+
+
+# ------------------------------------------------------------------------------ chunk conflicts
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"legal_entity": "US01"},
+        {"batch_key": b"\x09" * 32},
+        {"partition": 1},
+        {"content_sha256": b"\x09" * 32},
+        {"record_count": 4},
+        {"byte_count": 121},
+    ],
+    ids=lambda changes: next(iter(changes)),
+)
+def test_a_stored_chunk_that_differs_is_not_reported_as_recorded(
+    tenant: TenantId, changes: dict[str, object]
+) -> None:
+    metadata = store(tenant)
+    chunk: dict[str, object] = {
+        "legal_entity": ENTITY,
+        "chunk_key": b"\x07" * 32,
+        "batch_key": b"\x01" * 32,
+        "partition": 0,
+        "content_sha256": b"\x02" * 32,
+        "record_count": 3,
+        "byte_count": 120,
+        "valid_from": T0,
+    }
+    assert metadata.record_chunk(**chunk) is True  # type: ignore[arg-type]
+    # A retry at a later time is the same chunk.
+    again = {**chunk, "valid_from": T0 + timedelta(hours=1)}
+    assert metadata.record_chunk(**again) is False  # type: ignore[arg-type]
+    with pytest.raises(IngestError) as caught:
+        metadata.record_chunk(**{**chunk, **changes})  # type: ignore[arg-type]
+    assert caught.value.code is ReasonCode.CHUNK_CONFLICT
+
+
+# ------------------------------------------------------------------------------ stamp triggers
+
+
+def test_every_table_with_system_time_stamps_it() -> None:
+    with session("ingest_owner") as owner:
+        timed = owner.execute(
+            "SELECT table_schema || '.' || table_name FROM information_schema.columns"
+            " WHERE table_schema IN ('ingest', 'audit') AND column_name = 'system_from' ORDER BY 1"
+        ).fetchall()
+        stamped = owner.execute(
+            "SELECT n.nspname || '.' || c.relname FROM pg_trigger t"
+            " JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE t.tgname = 'stamp_system_from' AND t.tgenabled = 'O' ORDER BY 1"
+        ).fetchall()
+    assert timed == stamped
+    assert {name for (name,) in timed} == set(tables()) - GLOBAL_TABLES
+
+
+# ------------------------------------------------------------------------------ migration history
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "name"),
+    [
+        ("remove", ReasonCode.MIGRATION_MISSING, "0001_ingest.sql"),
+        ("insert-before", ReasonCode.MIGRATION_OUT_OF_ORDER, "0000_early.sql"),
+    ],
+)
+def test_migrate_refuses_a_history_that_does_not_match(
+    tmp_path: Path, change: str, code: ReasonCode, name: str
+) -> None:
+    directory = migration_copy(tmp_path)
+    if change == "remove":
+        (directory / "0001_ingest.sql").unlink()
+    else:
+        (directory / name).write_text("CREATE TABLE ingest.early (x int);\n", encoding="utf-8")
+    (directory / "0002_next.sql").write_text("CREATE TABLE ingest.next (x int);\n", "utf-8")
+    before = applied()
+    with pytest.raises(IngestError) as caught:
+        migrate(dsn("ingest_owner"), directory=directory)
+    assert caught.value.code is code
+    assert caught.value.ids == {"migration": name}
+    assert applied() == before
+    assert not {"ingest.early", "ingest.next"} & set(tables())

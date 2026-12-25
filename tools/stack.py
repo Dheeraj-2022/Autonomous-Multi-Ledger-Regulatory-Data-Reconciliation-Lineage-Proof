@@ -75,6 +75,22 @@ def compose_argv(root: Path, *args: str, extra_files: Sequence[Path] = ()) -> li
     ]
 
 
+def merged_services(files: Sequence[Path]) -> dict[str, bool]:
+    """Every service of the compose files, and whether it is a one-shot.
+
+    Compose merges a service named in several files key by key, labels included, so a partial
+    override must not hide what an earlier file said about the service.
+    """
+    labels: dict[str, dict[str, str]] = {}
+    for path in files:
+        for name, spec in check_compose.load_compose(path).get("services", {}).items():
+            given = spec.get("labels", {})
+            if not isinstance(given, dict):  # the list form, KEY=VALUE
+                given = dict(str(item).partition("=")[::2] for item in given)
+            labels.setdefault(name, {}).update(given)
+    return {n: check_compose.is_oneshot({"labels": found}) for n, found in labels.items()}
+
+
 def parse_ps(output: str) -> list[ServiceState]:
     """Parse ``docker compose ps --format json`` (NDJSON, or a JSON array on old builds)."""
     text = output.strip()
@@ -199,13 +215,9 @@ def _up(
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> int:
-    specs = {
-        name: spec
-        for path in files
-        for name, spec in check_compose.load_compose(root / path).get("services", {}).items()
-    }
-    services = list(specs)
-    oneshots = {n for n, s in specs.items() if check_compose.is_oneshot(s)}
+    merged = merged_services([root / path for path in files])
+    services = list(merged)
+    oneshots = {name for name, oneshot in merged.items() if oneshot}
 
     def probe() -> list[ServiceState]:
         return parse_ps(compose("ps", "--all", "--format", "json", capture=True).stdout)

@@ -43,6 +43,11 @@ table, but Layer 01 writes the first blobs, before any lineage code exists.
 ## Consequences
 
 - Current-state reads go through views.
+- Two tables are exceptions to "every table has `tenant_id`": `ingest.legal_transition` (the
+  run state machine) and `ingest.schema_migration` (the applied migration files). That rule
+  protects tenant data, and these hold none: they are the same for every tenant, so a copy per
+  tenant could only drift. Row-level security is still forced on them, with a read-all policy,
+  and the application role may only `SELECT`: with `INSERT` it could add a legal transition.
 - A database owner can still rewrite a whole chain. The signed daily anchor, stored separately,
   is what exposes that (C-3).
 - The lineage service, when it arrives, appends to this table and does not create another.

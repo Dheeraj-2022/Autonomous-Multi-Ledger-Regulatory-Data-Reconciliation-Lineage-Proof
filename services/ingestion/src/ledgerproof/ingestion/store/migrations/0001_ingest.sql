@@ -7,9 +7,15 @@
 --   * system_from is stamped by the database, whatever the caller sends (I-3);
 --   * row-level security is enabled and forced, one policy, keyed on ledgerproof.tenant_id;
 --   * legal_entity is '*' where a row is tenant-wide, as for sources and their contracts.
--- Exceptions: ingest.legal_transition and ingest.schema_migration hold no tenant data and the
--- application may only read them. audit.audit_hash_chain is one chain per tenant and has no
+-- Exceptions: ingest.legal_transition and ingest.schema_migration are global reference tables
+-- (ADR-0010). The rule that every table has tenant_id is about tenant data: these hold the
+-- state machine and the migration history, the same for every tenant, so a per-tenant copy
+-- could only drift. The application may only read them. audit.audit_hash_chain is one chain per tenant and has no
 -- legal_entity or valid time.
+--
+-- Foreign keys carry tenant_id, because the referential check bypasses row-level security.
+-- Two links cannot be keys: source rows are versioned, so source_id is not unique; and a chunk
+-- belongs to a batch_key, which two runs pinned to one cut share.
 
 CREATE SCHEMA ingest;
 CREATE SCHEMA audit;
@@ -21,6 +27,10 @@ CREATE DOMAIN ingest.entity_id AS text
     CHECK (VALUE = '*'
            OR (VALUE ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' AND strpos(VALUE, '..') = 0));
 CREATE DOMAIN ingest.sha256_hex AS text CHECK (VALUE ~ '^[0-9a-f]{64}$');
+-- The unscaled integer of an amount, at most 38 digits. Plain numeric on purpose: numeric(38,0)
+-- would round a fraction before any CHECK saw it. Every unscaled-amount column uses this.
+CREATE DOMAIN ingest.unscaled_amount AS numeric
+    CHECK (VALUE = trunc(VALUE) AND abs(VALUE) < 1e38);
 
 -- ---------------------------------------------------------------- reference tables
 
@@ -112,7 +122,12 @@ CREATE TABLE ingest.run (
     close_epoch  integer NOT NULL CHECK (close_epoch >= 1),
     valid_from   timestamptz NOT NULL,
     system_from  timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (tenant_id, run_id)
+    UNIQUE (tenant_id, run_id),
+    UNIQUE (tenant_id, legal_entity, run_id),
+    UNIQUE (tenant_id, legal_entity, run_id, source_id, ledger, period, close_epoch),
+    FOREIGN KEY (tenant_id, legal_entity, source_id, ledger, period, close_epoch)
+        REFERENCES ingest.close_epoch
+            (tenant_id, legal_entity, source_id, ledger, period, close_epoch)
 );
 
 -- The state column needs no CHECK of its own: the trigger admits only DETECTED and legal moves.
@@ -124,7 +139,9 @@ CREATE TABLE ingest.run_event (
     state        text NOT NULL,
     valid_from   timestamptz NOT NULL,
     system_from  timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (tenant_id, run_id, seq)
+    UNIQUE (tenant_id, run_id, seq),
+    FOREIGN KEY (tenant_id, legal_entity, run_id)
+        REFERENCES ingest.run (tenant_id, legal_entity, run_id)
 );
 
 CREATE TABLE ingest.batch (
@@ -135,7 +152,10 @@ CREATE TABLE ingest.batch (
     batch_key    ingest.sha256_hex NOT NULL,
     valid_from   timestamptz NOT NULL,
     system_from  timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (tenant_id, run_id, object_name)
+    UNIQUE (tenant_id, run_id, object_name),
+    UNIQUE (tenant_id, legal_entity, run_id, batch_key),
+    FOREIGN KEY (tenant_id, legal_entity, run_id)
+        REFERENCES ingest.run (tenant_id, legal_entity, run_id)
 );
 
 CREATE TABLE ingest.chunk (
@@ -160,11 +180,13 @@ CREATE TABLE ingest.control_total (
     total_name   ingest.safe_id NOT NULL,
     independence text NOT NULL
         CHECK (independence IN ('LEDGER_BALANCE', 'FILE_TRAILER', 'SOURCE_AGGREGATE')),
-    unscaled     numeric(38, 0) NOT NULL,
+    unscaled     ingest.unscaled_amount NOT NULL,
     scale        smallint NOT NULL CHECK (scale BETWEEN 0 AND 38),
     currency     char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     valid_from   timestamptz NOT NULL,
-    system_from  timestamptz NOT NULL DEFAULT clock_timestamp()
+    system_from  timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, legal_entity, run_id, batch_key)
+        REFERENCES ingest.batch (tenant_id, legal_entity, run_id, batch_key)
 );
 
 CREATE TABLE ingest.completeness_verdict (
@@ -174,7 +196,9 @@ CREATE TABLE ingest.completeness_verdict (
     batch_key    ingest.sha256_hex NOT NULL,
     verdict      text NOT NULL CHECK (verdict IN ('COMPLETE', 'INCOMPLETE', 'UNPROVABLE')),
     valid_from   timestamptz NOT NULL,
-    system_from  timestamptz NOT NULL DEFAULT clock_timestamp()
+    system_from  timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, legal_entity, run_id, batch_key)
+        REFERENCES ingest.batch (tenant_id, legal_entity, run_id, batch_key)
 );
 
 CREATE TABLE ingest.snapshot (
@@ -191,7 +215,10 @@ CREATE TABLE ingest.snapshot (
     prev_manifest_sha256 ingest.sha256_hex,
     valid_from           timestamptz NOT NULL,
     system_from          timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (tenant_id, legal_entity, source_id, ledger, period, close_epoch, snapshot_version)
+    UNIQUE (tenant_id, legal_entity, source_id, ledger, period, close_epoch, snapshot_version),
+    FOREIGN KEY (tenant_id, legal_entity, run_id, source_id, ledger, period, close_epoch)
+        REFERENCES ingest.run
+            (tenant_id, legal_entity, run_id, source_id, ledger, period, close_epoch)
 );
 
 -- vault_ref points into object storage; it is a path, not an identifier.
@@ -204,7 +231,9 @@ CREATE TABLE ingest.quarantine_item (
     vault_ref        text NOT NULL CHECK (length(vault_ref) BETWEEN 1 AND 1024),
     contract_version integer NOT NULL CHECK (contract_version >= 1),
     valid_from       timestamptz NOT NULL,
-    system_from      timestamptz NOT NULL DEFAULT clock_timestamp()
+    system_from      timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, legal_entity, run_id, batch_key)
+        REFERENCES ingest.batch (tenant_id, legal_entity, run_id, batch_key)
 );
 
 -- ---------------------------------------------------------------- audit chain (I-5, C-3)
@@ -218,13 +247,16 @@ CREATE TABLE audit.audit_hash_chain (
     prev_hash      char(64) NOT NULL CHECK (prev_hash ~ '^[0-9a-f]{64}$'),
     row_hash       char(64) NOT NULL UNIQUE CHECK (row_hash ~ '^[0-9a-f]{64}$'),
     system_from    timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (tenant_id, seq)
+    -- The writer's digest of the event: a retried append finds its row (I-4).
+    event_key      ingest.sha256_hex NOT NULL,
+    UNIQUE (tenant_id, seq),
+    UNIQUE (tenant_id, event_key)
 );
 
 -- The only way the application writes to the chain. The advisory lock serialises the writers of
 -- one tenant until they commit, so no two rows can follow the same predecessor.
 -- pg_temp is listed last on purpose: unlisted, it would be searched first.
-CREATE FUNCTION audit.append(kind text, payload bytea) RETURNS text
+CREATE FUNCTION audit.append(kind text, payload bytea, event_key text) RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, audit, pg_temp
@@ -236,6 +268,7 @@ DECLARE
     v_prev    text;
     v_created text;
     v_hash    text;
+    v_known   record;
 BEGIN
     IF v_tenant IS NULL THEN
         RAISE EXCEPTION 'audit.append: no tenant is set' USING ERRCODE = 'LP004';
@@ -252,11 +285,25 @@ BEGIN
        OR split_part(v_type, '/', 3) <> append.kind
        OR split_part(v_type, '/', 4) !~ '^[1-9][0-9]*$'
        OR split_part(v_type, '/', 5) <> ''
-       OR append.kind !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' THEN
+       OR append.kind !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+       OR append.event_key IS NULL
+       OR append.event_key !~ '^[0-9a-f]{64}$' THEN
         RAISE EXCEPTION 'audit.append: payload refused' USING ERRCODE = 'LP003';
     END IF;
 
     PERFORM pg_advisory_xact_lock(hashtextextended('lp-audit:' || v_tenant, 0));
+    -- Under the lock, so a retry racing the first attempt sees its row.
+    SELECT c.payload, c.row_hash INTO v_known
+    FROM audit.audit_hash_chain AS c
+    WHERE c.tenant_id = v_tenant AND c.event_key = append.event_key;
+    IF FOUND THEN
+        -- The payload's t names the kind, so an equal payload is an equal kind.
+        IF v_known.payload <> append.payload THEN
+            RAISE EXCEPTION 'audit.append: event key already used' USING ERRCODE = 'LP005';
+        END IF;
+        RETURN v_known.row_hash;
+    END IF;
+
     SELECT c.seq, c.row_hash INTO v_seq, v_prev
     FROM audit.audit_hash_chain AS c
     WHERE c.tenant_id = v_tenant
@@ -269,8 +316,9 @@ BEGIN
         sha256(convert_to(v_prev, 'UTF8') || append.payload || convert_to(v_created, 'UTF8')),
         'hex');
     INSERT INTO audit.audit_hash_chain
-        (tenant_id, seq, kind, payload, created_at_iso, prev_hash, row_hash)
-    VALUES (v_tenant, v_seq, append.kind, append.payload, v_created, v_prev, v_hash);
+        (tenant_id, seq, kind, payload, created_at_iso, prev_hash, row_hash, event_key)
+    VALUES (v_tenant, v_seq, append.kind, append.payload, v_created, v_prev, v_hash,
+            append.event_key);
     RETURN v_hash;
 END
 $$;
@@ -315,8 +363,11 @@ $$;
 CREATE TRIGGER check_run_event BEFORE INSERT ON ingest.run_event
     FOR EACH ROW EXECUTE FUNCTION ingest.check_run_event();
 
--- Each run's latest event as of both time axes. system_to is when the next event was recorded,
--- as known now; NULL while the event is the current one. Runs as the caller, so RLS applies.
+-- Each run's latest event as of both time axes. system_to is when the next event replaced it,
+-- and NULL if that had not happened by as_of_system, so a read of the past does not change.
+-- system_from is stamped at insert, not at commit: a read as of an instant inside another
+-- transaction's insert-to-commit window will include that row once it has committed.
+-- Runs as the caller, so RLS applies.
 CREATE FUNCTION ingest.run_current(as_of_valid timestamptz, as_of_system timestamptz)
 RETURNS TABLE (
     tenant_id    text,
@@ -333,7 +384,8 @@ STABLE
 AS $$
     SELECT DISTINCT ON (v.tenant_id, v.run_id)
         v.tenant_id::text, v.legal_entity::text, v.run_id::text, v.seq, v.state,
-        v.valid_from, v.system_from, v.system_to
+        v.valid_from, v.system_from,
+        CASE WHEN v.system_to <= as_of_system THEN v.system_to END
     FROM (
         SELECT e.*, lead(e.system_from)
                         OVER (PARTITION BY e.tenant_id, e.run_id ORDER BY e.seq) AS system_to
@@ -341,6 +393,33 @@ AS $$
     ) AS v
     WHERE v.valid_from <= as_of_valid AND v.system_from <= as_of_system
     ORDER BY v.tenant_id, v.run_id, v.seq DESC
+$$;
+
+-- The same read for one run. The run is filtered inside, so only its events are scanned.
+CREATE FUNCTION ingest.run_version(
+    run_id text, as_of_valid timestamptz, as_of_system timestamptz)
+RETURNS TABLE (
+    legal_entity text,
+    seq          integer,
+    state        text,
+    valid_from   timestamptz,
+    system_from  timestamptz,
+    system_to    timestamptz
+)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT v.legal_entity::text, v.seq, v.state, v.valid_from, v.system_from,
+        CASE WHEN v.system_to <= run_version.as_of_system THEN v.system_to END
+    FROM (
+        SELECT e.*, lead(e.system_from) OVER (ORDER BY e.seq) AS system_to
+        FROM ingest.run_event AS e
+        WHERE e.run_id = run_version.run_id
+    ) AS v
+    WHERE v.valid_from <= run_version.as_of_valid
+      AND v.system_from <= run_version.as_of_system
+    ORDER BY v.seq DESC
+    LIMIT 1
 $$;
 
 -- ---------------------------------------------------------------- append-only, tenancy, grants
@@ -367,8 +446,9 @@ $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ingest FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA audit FROM PUBLIC;
 GRANT USAGE ON SCHEMA ingest, audit TO ingest_app;
-GRANT EXECUTE ON FUNCTION audit.append(text, bytea) TO ingest_app;
+GRANT EXECUTE ON FUNCTION audit.append(text, bytea, text) TO ingest_app;
 GRANT EXECUTE ON FUNCTION ingest.run_current(timestamptz, timestamptz) TO ingest_app;
+GRANT EXECUTE ON FUNCTION ingest.run_version(text, timestamptz, timestamptz) TO ingest_app;
 GRANT SELECT ON ingest.schema_migration, ingest.legal_transition, audit.audit_hash_chain
     TO ingest_app;
 

@@ -388,3 +388,26 @@ def test_main_pull_and_down_pass_the_second_compose_file(mini_root: Path) -> Non
         assert stack.main(["--file", L01_COMPOSE, command], root=mini_root, runner=fake) == 0
         assert fake.calls
         assert all("docker-compose.l01.yml" in compose_files(call) for call in fake.calls)
+
+
+def test_a_partial_override_of_a_base_service_keeps_what_the_base_says(
+    mini_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Compose merges services key by key; so must the readiness judgement."""
+    (mini_root / L01_COMPOSE).write_text(
+        "services:\n  init:\n    environment: {A: b}\n    labels: ['extra=1']\n"
+        "  db:\n    environment: {C: d}\n",
+        encoding="utf-8",
+    )
+    fake = FakeDocker()  # db healthy, init exited 0
+    assert stack.main(["--file", L01_COMPOSE, "up"], root=mini_root, runner=fake) == 0
+    assert "stack healthy" in capsys.readouterr().out
+
+
+def test_an_override_can_mark_a_service_as_a_one_shot(mini_root: Path) -> None:
+    (mini_root / L01_COMPOSE).write_text(
+        "services:\n  db:\n    restart: 'no'\n    labels: ['ledgerproof.oneshot=true']\n",
+        encoding="utf-8",
+    )
+    fake = FakeDocker(ps_rows=[row("db", "exited"), row("init", "exited")])
+    assert stack.main(["--file", L01_COMPOSE, "up"], root=mini_root, runner=fake) == 0
