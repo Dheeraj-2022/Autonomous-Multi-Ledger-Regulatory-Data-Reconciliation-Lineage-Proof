@@ -278,11 +278,11 @@ def test_put_once_keeps_the_first_object(store: S3ObjectStore) -> None:
 def test_known_gap_minio_lets_the_application_lift_a_lock_with_the_bypass_header(
     store: S3ObjectStore,
 ) -> None:
-    """NOT the behaviour we want; pinned so that it is visible, and noticed when it changes.
+    """NOT the behaviour we want: the owner-accepted known gap R33, for local and CI only.
 
     ``lpi-app`` has no ``s3:BypassGovernanceRetention``. S3 would refuse it; this MinIO lets
     it shorten or remove a governance lock anyway. It still cannot delete, but whoever may
-    delete then needs no bypass. See the Task 6 report, stage 2.
+    delete then needs no bypass. This test fails if MinIO ever starts refusing. See ADR-0010.
     """
     key = f"{RUN}/known-gap"
     store.put_once(key, b"evidence", soon())

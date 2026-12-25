@@ -37,8 +37,8 @@ table, but Layer 01 writes the first blobs, before any lineage code exists.
 - Every blob, manifest, decision and vault read gets a chain row. Individual records are covered
   by their batch's Merkle root ([ADR-0009](0009-l01-proof-format.md)), not one chain row each.
 - Original objects are written once, under a retention lock and with `If-None-Match: *`, because a
-  lock alone still allows a new version under the same key. Whether the local MinIO build enforces
-  both as S3 does is not yet verified; Task 6 tests it first.
+  lock alone still allows a new version under the same key. Task 6 tested how far the
+  local MinIO build enforces both; see Consequences.
 
 ## Consequences
 
@@ -52,3 +52,10 @@ table, but Layer 01 writes the first blobs, before any lineage code exists.
   is what exposes that (C-3).
 - The lineage service, when it arrives, appends to this table and does not create another.
 - No production bucket is locked until the bank settles retention periods and legal holds.
+- **Known gap (R33, accepted by the owner for local and CI only).** The local MinIO lets
+  `lpi-app` shorten or remove a `GOVERNANCE` lock through `PutObjectRetention` with the bypass
+  header, although it lacks `s3:BypassGovernanceRetention`; an explicit `Deny` did not help.
+- Write-once depends on the client sending `If-None-Match`: a plain PUT adds a newer version,
+  while the original stays locked.
+- Before any production use, a test against real S3 must show that the application can neither
+  shorten nor lift a lock.

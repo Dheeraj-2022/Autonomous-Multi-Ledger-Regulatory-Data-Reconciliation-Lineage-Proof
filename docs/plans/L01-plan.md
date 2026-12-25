@@ -452,6 +452,13 @@ Scope, interfaces and tests are fixed here. Steps come in each phase's own plan 
 | **5** Connectors | Fusion, Db2, Snowflake, SAP, SharePoint, mail; Oracle on premises (needs the owner's decision on a test system or the image); document safety (E8); source limits (E4) | Each implements `SourceConnector` | Conformance kit and AT-11 for each connector, `archive_bomb_refused`, `duplicate_keeps_every_location`, `blackout_and_cost_ceiling_respected` |
 | **6** Operations and handoff | Post-close change detection (E1); readiness API (E5); remaining simulator faults (E7); load tests in CI; failure drills; metrics, alerts and a runbook for each alert; Layer 02 contract suite; SBOM and signed images | `recheck(period) -> SnapshotDiff`, `readiness(period)` | AT-9, `offsetting_changes_detected`, `absent_source_alerts`, contract suite in an environment without Layer 01 code, all 15 acceptance tests from a clean clone |
 
+**Phase 4 security review list.**
+
+- Object lock (R33, [ADR-0010](../adr/0010-l01-append-only-storage.md)): the local MinIO lets
+  `lpi-app` shorten or remove a `GOVERNANCE` lock with the bypass header, and write-once depends
+  on the client sending `If-None-Match`. Accepted for local and CI only. Before any production
+  use, a test against real S3 must show that the application can neither shorten nor lift a lock.
+
 **What Phase 5 can honestly claim.** SAP, Fusion, Db2 for z/OS, SharePoint and mail need real test systems from a bank. Without them those connectors are labelled `NOT TESTED` or `TESTED: EMULATOR`, and I will not call Layer 01 done on that basis without your written acceptance. The `UNVERIFIED` items in the decisions document are settled at the start of the phase that needs them.
 
 ---
