@@ -5,7 +5,11 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import os
+import subprocess
 import sys
+import time
+import tracemalloc
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
@@ -16,10 +20,17 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from ledgerproof.core.canonical import canonical_bytes
 from ledgerproof.ingestion.contract.model import ContractError, SourceContract, load_contract
 from ledgerproof.ingestion.decode import worker
 from ledgerproof.ingestion.decode.client import ProcessRecordCore
-from ledgerproof.ingestion.decode.frames import MAX_CHUNK_BYTES, MISSING, Missing, encode_frame
+from ledgerproof.ingestion.decode.frames import (
+    MAX_CHUNK_BYTES,
+    MISSING,
+    Missing,
+    encode_frame,
+    iter_frames,
+)
 from ledgerproof.ingestion.decode.protocol import (
     DecodeResult,
     RecordCore,
@@ -134,6 +145,57 @@ def test_fingerprint_is_computed_and_ignores_explicit_defaults() -> None:
     assert plain.fingerprint.startswith("sha256:")
     assert len(plain.fingerprint) == len("sha256:") + 64
     assert contract_of(contract_dict(version=2)).fingerprint != plain.fingerprint
+
+
+def test_the_sim_gl_fingerprint_is_frozen() -> None:
+    """It is in every leaf entry: a changed value means a new contract version."""
+    assert (
+        SIM_GL.fingerprint
+        == "sha256:0268fb60d518ec890158827fa36ebb8486256b72641d0628d23abe3964f1d4e5"
+    )
+
+
+def two_keys(**changes: object) -> dict[str, object]:
+    fields = [
+        {"name": "id", "type": "text", "nullable": False},
+        {"name": "n", "type": "integer", "nullable": False},
+        {"name": "ccy", "type": "text", "nullable": False},
+        {"name": "ccy2", "type": "text", "nullable": False},
+        {"name": "amt", "type": "amount", "nullable": False, "currency_field": "ccy"},
+    ]
+    return contract_dict(fields=fields, native_key=["id", "n"]) | changes
+
+
+def with_field(index: int, **changes: object) -> dict[str, object]:
+    data = two_keys()
+    fields: list[dict[str, object]] = list(data["fields"])  # type: ignore[call-overload]
+    fields[index] = fields[index] | changes
+    return data | {"fields": fields}
+
+
+def reordered() -> dict[str, object]:
+    fields: list[object] = list(two_keys()["fields"])  # type: ignore[call-overload]
+    return two_keys(fields=[fields[1], fields[0], *fields[2:]])
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        pytest.param(two_keys(object="other"), id="object"),
+        pytest.param(two_keys(version=2), id="version"),
+        pytest.param(two_keys(native_key=["n", "id"]), id="native key order"),
+        pytest.param(reordered(), id="field order"),
+        pytest.param(with_field(3, name="ccy3"), id="name"),
+        pytest.param(with_field(1, type="date"), id="type"),
+        pytest.param(with_field(2, nullable=True), id="nullable"),
+        pytest.param(with_field(4, scale=2), id="scale"),
+        pytest.param(with_field(4, currency_field="ccy2"), id="currency_field"),
+        pytest.param(with_field(0, pii_class="PUBLIC"), id="pii_class"),
+        pytest.param(with_field(0, role="account"), id="role"),
+    ],
+)
+def test_every_attribute_changes_the_fingerprint(changed: dict[str, object]) -> None:
+    assert contract_of(changed).fingerprint != contract_of(two_keys()).fingerprint
 
 
 ID: dict[str, object] = {"name": "id", "type": "text", "nullable": False}
@@ -399,7 +461,8 @@ def test_messages_are_length_prefixed_and_bounded() -> None:
 
 def test_a_reply_survives_the_round_trip() -> None:
     result = decode(record(), record(amount=b"x"), b"junk")
-    back = decode_reply(encode_reply(result))
+    data = encode_reply(result)
+    back = decode_reply(data, max_header_bytes=len(data))
     assert back.rows.equals(result.rows)
     assert (back.spans, back.rejects) == (result.spans, result.rejects)
 
@@ -428,7 +491,8 @@ def test_worker_applies_the_limit_before_reading_input() -> None:
     out = io.BytesIO()
     assert worker.run(ARGV, stdin, out, limit) == 0
     assert seen == [(1000, 0)]
-    assert decode_reply(out.getvalue()).rows.equals(REFERENCE.decode(chunk, SIM_GL).rows)
+    got = decode_reply(out.getvalue(), max_header_bytes=len(out.getvalue()))
+    assert got.rows.equals(REFERENCE.decode(chunk, SIM_GL).rows)
 
 
 def test_worker_exit_codes() -> None:
@@ -450,8 +514,9 @@ def test_worker_exit_codes() -> None:
 
 
 def fake_core(mode: str, path: Path | None = None, **limits: int) -> ProcessRecordCore:
+    """A short timeout, so a stall fails fast."""
     argv = [sys.executable, "-I", str(FAKE), mode, *([str(path)] if path else [])]
-    return ProcessRecordCore(argv=argv, **limits)
+    return ProcessRecordCore(argv=argv, **{"timeout_s": 10} | limits)
 
 
 def test_the_real_worker_matches_the_reference_core() -> None:
@@ -478,18 +543,61 @@ def test_worker_crash_timeout_and_oversize_give_reason_codes() -> None:
     assert code(missing) is ReasonCode.DECODER_CRASHED
 
 
-def test_the_real_worker_is_held_to_its_memory_limit() -> None:
-    """The chunk alone does not fit under the limit, and does fit under the default one.
+def test_an_aborted_child_is_a_crash() -> None:
+    core = fake_core("abort")
+    assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_CRASHED
 
-    A failed allocation in Python is ``MemoryError`` (``DECODER_OVERSIZE``). One in native code
-    can abort the process instead, which the parent can only call a crash: on Linux the Rust
-    parser of the request header does that.
+
+_HEADROOM = 32 * 1024 * 1024  # room for the request header, none for a 64 MiB chunk
+
+
+def tight_limit() -> int:
+    """A limit the worker starts under but cannot read the largest chunk under.
+
+    Windows limits committed memory, and 64 MiB is such a limit. Linux limits address space,
+    of which the imports alone map more, so the limit is set above the worker's own baseline.
     """
+    if os.name == "nt":
+        return MAX_CHUNK_BYTES
+    code = (
+        "import pathlib, re, ledgerproof.ingestion.decode.worker\n"
+        "status = pathlib.Path('/proc/self/status').read_text()\n"
+        "print(re.search(r'VmSize:\\s+([0-9]+) kB', status)[1])"
+    )
+    measured = subprocess.run(
+        [sys.executable, "-I", "-c", code], env={}, capture_output=True, check=True, timeout=30
+    )
+    return int(measured.stdout) * 1024 + _HEADROOM
+
+
+def test_the_real_worker_is_held_to_its_memory_limit() -> None:
+    """The same chunk decodes under the default limit, and is too large under a tight one."""
     chunk = bytes(MAX_CHUNK_BYTES)
     assert len(ProcessRecordCore(timeout_s=30).decode(chunk, SIM_GL).rejects) == 1
-    core = ProcessRecordCore(max_rss_bytes=MAX_CHUNK_BYTES, timeout_s=30)
-    refusals = {ReasonCode.DECODER_OVERSIZE, ReasonCode.DECODER_CRASHED}
-    assert code_of(lambda: core.decode(chunk, SIM_GL)) in refusals
+    core = ProcessRecordCore(max_rss_bytes=tight_limit(), timeout_s=30)
+    assert code_of(lambda: core.decode(chunk, SIM_GL)) is ReasonCode.DECODER_OVERSIZE
+
+
+def test_one_deadline_covers_the_whole_exchange() -> None:
+    """The child takes 3 s to close stdout; the wait for its exit gets only what is left."""
+    core = fake_core("late-linger", timeout_s=4)
+    started = time.monotonic()
+    assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_TIMEOUT
+    assert time.monotonic() - started < 6  # two separate waits would take 7 s
+
+
+class _Unreapable(subprocess.Popen[bytes]):
+    """An operating system that does not report the child's exit in time."""
+
+    def wait(self, timeout: float | None = None) -> int:
+        super().wait(timeout=30)
+        raise subprocess.TimeoutExpired("child", timeout or 0)
+
+
+def test_a_child_that_cannot_be_reaped_is_a_typed_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess, "Popen", _Unreapable)
+    core = fake_core("exit=3")
+    assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_TIMEOUT
 
 
 def test_the_real_worker_exits_if_it_cannot_limit_itself() -> None:
@@ -501,11 +609,18 @@ def test_worker_environment_has_no_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LP_TEST_SENTINEL", "synthetic")
-    seen = tmp_path / "environment.json"
-    core = fake_core("environment", seen)
-    assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_CRASHED
+    seen_path = tmp_path / "seen.json"
+    core = fake_core("environment", seen_path)
+    held = os.open(tmp_path / "held", os.O_CREAT | os.O_RDONLY)
+    os.set_inheritable(held, True)  # the child must not get it even so
+    try:
+        assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_CRASHED
+    finally:
+        os.close(held)
+    seen = json.loads(seen_path.read_text(encoding="utf-8"))
     # The parent passes nothing. CPython on Linux sets LC_CTYPE itself in a C locale.
-    assert set(json.loads(seen.read_text(encoding="utf-8"))) <= {"LC_CTYPE"}
+    assert set(seen["environment"]) <= {"LC_CTYPE"}
+    assert seen["descriptors"] == (None if os.name == "nt" else [0, 1, 2])
 
 
 # ------------------------------------------------------------------------------ lies
@@ -575,7 +690,11 @@ KEYS = [FIRST.native_key, SECOND.native_key]
             id="native key",
         ),
         pytest.param(lie(rejects=()), id="record unaccounted for"),
-        pytest.param(lie(rejects=(ON_THE_THIRD, ON_THE_THIRD)), id="rejected twice"),
+        # One row and two rejects add up to three records, but two name the same one.
+        pytest.param(
+            lie(rows=HONEST.rows.slice(0, 1), rejects=(ON_THE_THIRD, ON_THE_THIRD)),
+            id="rejected twice",
+        ),
         pytest.param(lie(rows=HONEST.rows.slice(0, 1), rejects=(ON_THE_THIRD,)), id="row dropped"),
         pytest.param(
             lie(rejects=(Reject(0, ReasonCode.FIELD_MISSING, None),)), id="row and reject"
@@ -645,7 +764,7 @@ BODY = HONEST_REPLY[len(HEADER) + 8 :]
         pytest.param(b"not a reply", id="garbage"),
         pytest.param(HONEST_REPLY + b"x", id="trailing bytes"),
         pytest.param(messages(b"{", BODY), id="not JSON"),
-        pytest.param(messages(b"[" * 100_000, BODY), id="deeply nested"),
+        pytest.param(messages(b"[" * 500, BODY), id="deeply nested"),
         pytest.param(messages(HEADER.replace(b'"ok"', b'"no"'), BODY), id="status"),
         pytest.param(messages(HEADER.replace(b"AMOUNT_", b"AMOUNTX"), BODY), id="unknown code"),
         pytest.param(
@@ -684,3 +803,87 @@ def test_a_dictionary_batch_is_refused(tmp_path: Path) -> None:
 def test_an_honest_replayed_reply_is_accepted(tmp_path: Path) -> None:
     result = reply(tmp_path, HONEST_REPLY).decode(CHUNK, SIM_GL)
     assert result.rows.equals(HONEST.rows)
+
+
+# ------------------------------------------------------------------------------ bounds
+
+
+def forged_header(spans: int) -> bytes:
+    span = canonical_bytes({"offset": 0, "length": 1, "native_key": ""})
+    claimed = b",".join([span] * spans)
+    return b'{"rejects":[],"spans":[' + claimed + b'],"status":"ok"}'
+
+
+def test_a_reply_claiming_a_million_spans_is_refused_unparsed(tmp_path: Path) -> None:
+    core = reply(tmp_path, messages(forged_header(1_000_000), BODY))
+    tracemalloc.start()
+    try:
+        assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_OVERSIZE
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024  # the reply itself is over 40 MB
+
+
+def test_a_header_larger_than_the_chunk_allows_is_refused_unparsed(tmp_path: Path) -> None:
+    """Inside the reply's byte bound, but far more spans than the chunk has records."""
+    header = forged_header(1000)
+    data = messages(header, BODY)
+    call = lambda: decode_reply(data, max_header_bytes=len(header) - 1)  # noqa: E731
+    assert code_of(call) is ReasonCode.DECODER_PROTOCOL
+    core = reply(tmp_path, data)
+    assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
+
+
+def test_a_reply_of_many_record_batches_is_refused(tmp_path: Path) -> None:
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, HONEST.rows.schema) as writer:
+        writer.write_table(HONEST.rows, max_chunksize=1)
+    core = reply(tmp_path, messages(HEADER, sink.getvalue().to_pybytes()))
+    assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
+
+
+LONG = [f"{'f' * 60}{n:03}" for n in range(40)]
+
+
+def wide_contract() -> SourceContract:
+    fields = [ID, *({"name": name, "type": "text", "nullable": True} for name in LONG)]
+    return contract_of(contract_dict(fields=fields))
+
+
+@pytest.mark.parametrize(
+    ("contract", "chunk"),
+    [
+        pytest.param(SIM_GL, b"", id="empty"),
+        pytest.param(SIM_GL, record() * 500, id="rows"),
+        pytest.param(SIM_GL, encode_frame([]) * 500, id="rejects"),
+        # The most a reply can grow: every long field name repeated for every small record.
+        pytest.param(wide_contract(), encode_frame([b"1", *[MISSING] * 40]) * 500, id="missing"),
+        pytest.param(wide_contract(), encode_frame([b"1", *[b""] * 40]) * 500, id="empty values"),
+    ],
+)
+def test_honest_replies_fit_the_bound(
+    tmp_path: Path, contract: SourceContract, chunk: bytes
+) -> None:
+    expected = REFERENCE.decode(chunk, contract)
+    got = reply(tmp_path, encode_reply(expected)).decode(chunk, contract)
+    assert got.rows.equals(expected.rows)
+    assert got.rejects == expected.rejects
+
+
+# ------------------------------------------------------------------------------ reprs
+
+
+def test_reprs_hold_no_values() -> None:
+    sentinel = "SENTINELVALUE"
+    chunk = record(entry_id=sentinel.encode(), description=sentinel.encode(), amount=b"987654321")
+    result = decode(chunk, record(amount=b"x"))
+    [frame, _] = iter_frames(chunk + record())
+    shown = [repr(frame), repr(result.spans[0]), repr(result), str(result)]
+    for text in shown:
+        assert sentinel not in text
+        assert "987654321" not in text
+    assert shown[0] == f"Frame(offset=0, length={len(chunk)}, columns=11)"
+    key_bytes = len(result.spans[0].native_key)
+    assert shown[1] == f"RecordSpan(offset=0, length={len(chunk)}, key_bytes={key_bytes})"
+    assert shown[2] == "DecodeResult(rows=1, spans=2, rejects=['AMOUNT_UNREPRESENTABLE'])"

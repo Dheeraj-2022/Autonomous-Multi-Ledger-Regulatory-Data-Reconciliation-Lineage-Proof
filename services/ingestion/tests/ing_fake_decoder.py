@@ -12,10 +12,33 @@ import time
 from pathlib import Path
 
 
+def open_descriptors() -> list[int] | None:
+    """Every open file descriptor, on POSIX. Windows has no such list."""
+    folder = Path("/proc/self/fd")
+    if not folder.is_dir():
+        return None
+    listed = [int(entry.name) for entry in folder.iterdir()]
+    found = []
+    for number in sorted(listed):
+        try:
+            os.fstat(number)  # the one that listed the folder is closed again
+        except OSError:
+            continue
+        found.append(number)
+    return found
+
+
 def main(mode: str, path: str) -> int:
     if mode == "environment":
-        Path(path).write_text(json.dumps(sorted(os.environ)), encoding="utf-8")
+        seen = {"environment": sorted(os.environ), "descriptors": open_descriptors()}
+        Path(path).write_text(json.dumps(seen), encoding="utf-8")
         return 3
+    if mode == "abort":
+        os.abort()
+    if mode == "late-linger":  # uses up most of the time, then behaves as "linger"
+        time.sleep(3)
+        os.close(1)
+        time.sleep(30)
     if mode == "sleep":
         time.sleep(30)
     if mode == "linger":  # says nothing more, but does not exit

@@ -34,11 +34,16 @@ class Reject:
     field: str | None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class DecodeResult:
     rows: pa.Table
     spans: tuple[RecordSpan, ...]
     rejects: tuple[Reject, ...]
+
+    def __repr__(self) -> str:
+        """Counts and reason codes only: an Arrow table prints its values."""
+        codes = [reject.code.value for reject in self.rejects]
+        return f"DecodeResult(rows={self.rows.num_rows}, spans={len(self.spans)}, rejects={codes})"
 
 
 class RecordCore(Protocol):
@@ -157,19 +162,30 @@ def _is_compressed(metadata: bytes) -> bool:
 
 
 def _read_rows(data: bytes) -> pa.Table:
-    """Read the Arrow stream. Compression is refused: it would undo the reply's size bound."""
+    """Read the Arrow stream, which holds at most one uncompressed record batch.
+
+    Compression would undo the reply's size bound, and so would a great many tiny batches:
+    each costs far more memory than its bytes.
+    """
+    batches = 0
     for message in pa.ipc.MessageReader.open_stream(pa.py_buffer(data)):
         if message.type == "schema":
             continue
-        if message.type != "record batch" or _is_compressed(message.metadata.to_pybytes()):
+        batches += 1
+        compressed = message.type != "record batch" or _is_compressed(message.metadata.to_pybytes())
+        if compressed or batches > 1:
             raise _unreadable()
     return pa.ipc.open_stream(pa.py_buffer(data)).read_all()
 
 
-def decode_reply(data: bytes) -> DecodeResult:
-    """In the parent: parsed only. The caller still has to check every claim in it."""
+def decode_reply(data: bytes, *, max_header_bytes: int) -> DecodeResult:
+    """In the parent: parsed only. The caller still has to check every claim in it.
+
+    A parsed header costs many times its bytes, so one larger than an honest reply to this
+    chunk could be is refused before it is parsed.
+    """
     stream = io.BytesIO(data)
-    header_bytes = read_message(stream, len(data))
+    header_bytes = read_message(stream, max_header_bytes)
     row_bytes = read_message(stream, len(data))
     if stream.read(1):
         raise _unreadable()

@@ -34,7 +34,7 @@ MISSING: Final = Missing.MISSING
 Column = bytes | None | Missing
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Frame:
     """One record and where it sits in its chunk."""
 
@@ -42,14 +42,22 @@ class Frame:
     length: int
     columns: tuple[Column, ...]
 
+    def __repr__(self) -> str:
+        """Never the values: this text reaches logs and errors. ``str`` uses it too."""
+        return f"Frame(offset={self.offset}, length={self.length}, columns={len(self.columns)})"
 
-@dataclass(frozen=True, slots=True)
+
+@dataclass(frozen=True, slots=True, repr=False)
 class RecordSpan:
     """The bytes of one record, or of a chunk's unreadable remainder, and its native key."""
 
     offset: int
     length: int
     native_key: bytes
+
+    def __repr__(self) -> str:
+        key = len(self.native_key)
+        return f"RecordSpan(offset={self.offset}, length={self.length}, key_bytes={key})"
 
 
 def _malformed() -> IngestError:

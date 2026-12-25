@@ -1,7 +1,11 @@
 """The decoder child: one request on stdin, one reply on stdout, then exit.
 
-It parses hostile bytes, so it is given no credential, key or environment. It limits its own
-memory before it reads anything. There is no network or system-call sandbox yet (Phase 4).
+It parses hostile bytes, so it is given no key and no environment. It limits its own memory
+before it reads anything. It still runs as the parent's user: filesystem isolation is Phase 4,
+and so are the network and system-call sandbox.
+
+``--max-rss-bytes`` is not resident memory. It limits address space on Linux and committed
+memory on Windows.
 """
 
 from __future__ import annotations
