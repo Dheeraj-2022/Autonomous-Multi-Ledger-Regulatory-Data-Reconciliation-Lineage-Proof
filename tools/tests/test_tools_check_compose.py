@@ -295,13 +295,28 @@ def test_the_l01_bucket_one_shot_uses_the_pinned_minio_image() -> None:
 
 def test_the_application_s3_policy_allows_no_delete_and_no_bypass() -> None:
     path = ROOT / "infra/compose/minio/lpi-app-policy.json"
-    statements = json.loads(path.read_text(encoding="utf-8"))["Statement"]
-    assert {s["Effect"] for s in statements} == {"Allow"}
-    assert {action for s in statements for action in s["Action"]} == {
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:GetObjectVersion",
-        "s3:ListBucket",
-        "s3:GetBucketObjectLockConfiguration",
-        "s3:PutObjectRetention",
+    policy = json.loads(path.read_text(encoding="utf-8"))
+    buckets = [
+        f"arn:aws:s3:::ledgerproof-{name}" for name in ("raw", "published", "proofs", "l01-test")
+    ]
+    # Exactly these statements: no wildcard resource, no Condition, NotAction or NotResource.
+    assert policy == {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket", "s3:GetBucketObjectLockConfiguration"],
+                "Resource": buckets,
+            },
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "s3:PutObject",
+                    "s3:GetObject",
+                    "s3:GetObjectVersion",
+                    "s3:PutObjectRetention",
+                ],
+                "Resource": [f"{bucket}/*" for bucket in buckets],
+            },
+        ],
     }

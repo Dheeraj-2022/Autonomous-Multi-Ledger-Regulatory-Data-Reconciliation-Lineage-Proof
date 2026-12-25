@@ -112,7 +112,7 @@ files = ["libs", "services", "tools", "infra/compose/tests"]
 exclude = ["^tools/semgrep/rules/"]
 plugins = ["pydantic.mypy"]
 
-[[tool.mypy.overrides]]  # no stubs exist; only inject/manifest.py and verify read parquet
+[[tool.mypy.overrides]]  # no stubs: parquet and PDF libraries, and boto3 for the object store
 module = ["pyarrow", "pyarrow.*", "reportlab", "reportlab.*", "boto3", "boto3.*", "botocore.*"]
 ignore_missing_imports = true
 

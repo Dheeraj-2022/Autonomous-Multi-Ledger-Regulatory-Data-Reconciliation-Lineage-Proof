@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Callable
 from dataclasses import asdict, replace
 
@@ -9,6 +10,8 @@ import pytest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.keywrap import aes_key_wrap
 
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
 from ledgerproof.ingestion.proof.commit import BatchScope, batch_key
@@ -172,6 +175,21 @@ def test_another_seed_gives_unrelated_keys() -> None:
     assert other.public_key() != _kms().public_key()
     with pytest.raises(IngestError):
         other.unwrap_key(_kms().wrap_key(DEK))
+
+
+def test_different_info_labels_give_unrelated_keys() -> None:
+    def derived(label: str) -> bytes:
+        info = f"lp/l01/dev-kms/{label}/1".encode()
+        return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(SEED)
+
+    mac_key, wrap_key, sign_key = derived("mac"), derived("wrap"), derived("sign")
+
+    assert len({mac_key, wrap_key, sign_key}) == 3
+    # And each use takes its own: the MAC key does not wrap, the wrap key does not MAC.
+    assert _kms().mac(b"message") == hmac.digest(mac_key, b"message", "sha256")
+    assert _kms().mac(b"message") != hmac.digest(wrap_key, b"message", "sha256")
+    assert _kms().wrap_key(DEK) == aes_key_wrap(wrap_key, DEK)
+    assert _kms().wrap_key(DEK) != aes_key_wrap(mac_key, DEK)
 
 
 def test_signatures_verify_with_the_public_key() -> None:

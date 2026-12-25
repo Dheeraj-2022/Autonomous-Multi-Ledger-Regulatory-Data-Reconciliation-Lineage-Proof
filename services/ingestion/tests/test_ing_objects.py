@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import socket
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -22,7 +26,8 @@ from ledgerproof.core.clock import SystemClock
 from ledgerproof.core.uuid7 import UUIDv7Generator
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
 from ledgerproof.ingestion.proof.commit import BatchScope, batch_key
-from ledgerproof.ingestion.store.crypto import chunk_aad, new_data_key, open_chunk
+from ledgerproof.ingestion.store import objects
+from ledgerproof.ingestion.store.crypto import chunk_aad, open_chunk
 from ledgerproof.ingestion.store.kms import DevKms
 from ledgerproof.ingestion.store.objects import (
     MAX_OBJECT_BYTES,
@@ -30,6 +35,7 @@ from ledgerproof.ingestion.store.objects import (
     S3ObjectStore,
     chunk_object_key,
     land_chunk,
+    new_wrapped_data_key,
 )
 from ledgerproof.ingestion.store.settings import S3Access, s3_access
 
@@ -175,6 +181,11 @@ def scope() -> BatchScope:
     )
 
 
+def read_back(store: S3ObjectStore, key: str) -> bytes:
+    """The first version written at ``key``."""
+    return store.get(key, versions(key)[-1])
+
+
 def aad_of(scope: BatchScope, key: str, seq: int) -> bytes:
     return chunk_aad(key, batch_key(scope), seq)
 
@@ -187,36 +198,73 @@ def versions(key: str) -> list[str]:
 def test_a_landed_chunk_is_sealed_and_locked(
     store: S3ObjectStore, kms: DevKms, scope: BatchScope
 ) -> None:
-    dek, until, raw = new_data_key(), soon(), b"ledger row 1"
+    wrapped, until, raw = new_wrapped_data_key(kms), soon(), b"ledger row 1"
 
-    landed = land_chunk(store, kms, scope, 0, raw, dek=dek, retain_until=until)
+    landed = land_chunk(store, kms, scope, 0, raw, wrapped_dek=wrapped, retain_until=until)
 
     assert landed.outcome is PutOutcome.CREATED
     assert landed.key == chunk_object_key(scope, 0)
+    assert [landed.version_id] == versions(landed.key)
     assert landed.sha256 == hashlib.sha256(raw).hexdigest()
-    assert kms.unwrap_key(landed.wrapped_key) == dek
-    stored = store.get(landed.key)
+    stored = store.get(landed.key, landed.version_id)
     assert len(stored) == landed.ciphertext_length
     assert raw not in stored
+    dek = kms.unwrap_key(wrapped)
     assert open_chunk(stored, dek, aad_of(scope, landed.key, 0)) == raw
     held = root().get_object_retention(Bucket=BUCKET, Key=landed.key)["Retention"]
     assert held["Mode"] == "GOVERNANCE"
     assert abs(held["RetainUntilDate"] - until) < timedelta(seconds=1)
 
 
+def test_a_restarted_process_lands_and_opens_with_only_the_saved_wrapped_key(
+    access: S3Access, kms: DevKms, scope: BatchScope
+) -> None:
+    """A crash after the first put: the wrapped key was saved before it, so nothing is lost."""
+    saved, raw = new_wrapped_data_key(kms), b"ledger row 1"
+    first = land_chunk(
+        S3ObjectStore(BUCKET, access), kms, scope, 0, raw, wrapped_dek=saved, retain_until=soon()
+    )
+
+    restarted = DevKms(bytes.fromhex(env("LPI_DEV_KMS_SEED")), environment="local")
+    store = S3ObjectStore(BUCKET, access)
+    again = land_chunk(store, restarted, scope, 0, raw, wrapped_dek=saved, retain_until=soon())
+
+    assert again.outcome is PutOutcome.EXISTS
+    assert again.version_id == first.version_id
+    stored = store.get(again.key, again.version_id)
+    assert open_chunk(stored, restarted.unwrap_key(saved), aad_of(scope, again.key, 0)) == raw
+
+
+def test_each_batch_key_is_new_and_only_returned_wrapped(kms: DevKms) -> None:
+    first, second = new_wrapped_data_key(kms), new_wrapped_data_key(kms)
+
+    assert first != second
+    assert kms.wrap_key(kms.unwrap_key(first)) == first
+
+
+def test_a_wrapped_key_the_kms_refuses_stores_nothing(
+    store: S3ObjectStore, kms: DevKms, scope: BatchScope
+) -> None:
+    with pytest.raises(IngestError) as error:
+        land_chunk(store, kms, scope, 0, b"row", wrapped_dek=bytes(40), retain_until=soon())
+
+    assert error.value.code is ReasonCode.WRAPPED_KEY_REFUSED
+    assert versions(chunk_object_key(scope, 0)) == []
+
+
 def test_landing_twice_returns_exists_and_checks_content(
     store: S3ObjectStore, kms: DevKms, scope: BatchScope
 ) -> None:
-    dek, raw = new_data_key(), b"ledger row 1"
-    first = land_chunk(store, kms, scope, 0, raw, dek=dek, retain_until=soon())
+    wrapped, raw = new_wrapped_data_key(kms), b"ledger row 1"
+    first = land_chunk(store, kms, scope, 0, raw, wrapped_dek=wrapped, retain_until=soon())
 
-    second = land_chunk(store, kms, scope, 0, raw, dek=dek, retain_until=soon())
+    second = land_chunk(store, kms, scope, 0, raw, wrapped_dek=wrapped, retain_until=soon())
 
     assert second.outcome is PutOutcome.EXISTS
-    assert (second.key, second.sha256, second.wrapped_key) == (
+    assert (second.key, second.version_id, second.sha256) == (
         first.key,
+        first.version_id,
         first.sha256,
-        first.wrapped_key,
     )
     assert second.ciphertext_length == first.ciphertext_length
     assert len(versions(first.key)) == 1
@@ -225,26 +273,27 @@ def test_landing_twice_returns_exists_and_checks_content(
 def test_same_position_with_different_bytes_is_cut_violated(
     store: S3ObjectStore, kms: DevKms, scope: BatchScope
 ) -> None:
-    dek = new_data_key()
-    first = land_chunk(store, kms, scope, 3, b"amount 100", dek=dek, retain_until=soon())
-    stored = store.get(first.key)
+    key_ = new_wrapped_data_key(kms)
+    first = land_chunk(store, kms, scope, 3, b"amount 100", wrapped_dek=key_, retain_until=soon())
+    stored = read_back(store, first.key)
 
     with pytest.raises(IngestError) as error:
-        land_chunk(store, kms, scope, 3, b"amount 101", dek=dek, retain_until=soon())
+        land_chunk(store, kms, scope, 3, b"amount 101", wrapped_dek=key_, retain_until=soon())
 
     assert error.value.code is ReasonCode.CUT_VIOLATED
     assert error.value.ids == {"object": scope.object, "seq": "3"}
-    assert store.get(first.key) == stored
+    assert read_back(store, first.key) == stored
     assert len(versions(first.key)) == 1
 
 
 def test_a_retry_with_another_data_key_is_unopenable_not_a_cut_violation(
     store: S3ObjectStore, kms: DevKms, scope: BatchScope
 ) -> None:
-    land_chunk(store, kms, scope, 0, b"row", dek=new_data_key(), retain_until=soon())
+    first, other = new_wrapped_data_key(kms), new_wrapped_data_key(kms)
+    land_chunk(store, kms, scope, 0, b"row", wrapped_dek=first, retain_until=soon())
 
     with pytest.raises(IngestError) as error:
-        land_chunk(store, kms, scope, 0, b"row", dek=new_data_key(), retain_until=soon())
+        land_chunk(store, kms, scope, 0, b"row", wrapped_dek=other, retain_until=soon())
 
     assert error.value.code is ReasonCode.CHUNK_UNOPENABLE
 
@@ -252,27 +301,65 @@ def test_a_retry_with_another_data_key_is_unopenable_not_a_cut_violation(
 def test_ciphertext_moved_to_another_path_does_not_open(
     store: S3ObjectStore, kms: DevKms, scope: BatchScope
 ) -> None:
-    dek, raw = new_data_key(), b"ledger row 1"
-    landed = land_chunk(store, kms, scope, 0, raw, dek=dek, retain_until=soon())
+    wrapped, raw = new_wrapped_data_key(kms), b"ledger row 1"
+    landed = land_chunk(store, kms, scope, 0, raw, wrapped_dek=wrapped, retain_until=soon())
     elsewhere = chunk_object_key(scope, 1)
-    assert store.put_once(elsewhere, store.get(landed.key), soon()) is PutOutcome.CREATED
+    moved = store.put_once(elsewhere, store.get(landed.key, landed.version_id), soon())
+    assert moved.outcome is PutOutcome.CREATED
 
     # Under the path it now has, and when the pipeline lands that position.
     with pytest.raises(IngestError) as opened:
-        open_chunk(store.get(elsewhere), dek, aad_of(scope, elsewhere, 1))
+        open_chunk(
+            store.get(elsewhere, moved.version_id),
+            kms.unwrap_key(wrapped),
+            aad_of(scope, elsewhere, 1),
+        )
     with pytest.raises(IngestError) as landed_over:
-        land_chunk(store, kms, scope, 1, raw, dek=dek, retain_until=soon())
+        land_chunk(store, kms, scope, 1, raw, wrapped_dek=wrapped, retain_until=soon())
 
     assert opened.value.code is ReasonCode.CHUNK_UNOPENABLE
     assert landed_over.value.code is ReasonCode.CHUNK_UNOPENABLE
 
 
+def test_a_later_plain_put_does_not_change_what_is_read(
+    store: S3ObjectStore, kms: DevKms, scope: BatchScope
+) -> None:
+    """The server does not require ``If-None-Match``, so reads name the landed version."""
+    wrapped, raw = new_wrapped_data_key(kms), b"ledger row 1"
+    landed = land_chunk(store, kms, scope, 0, raw, wrapped_dek=wrapped, retain_until=soon())
+    original = store.get(landed.key, landed.version_id)
+
+    newer = put_locked(app(), landed.key, b"put over it, without If-None-Match")
+
+    assert newer != landed.version_id
+    assert app().get_object(Bucket=BUCKET, Key=landed.key)["Body"].read() != original
+    assert store.get(landed.key, landed.version_id) == original
+    again = land_chunk(store, kms, scope, 0, raw, wrapped_dek=wrapped, retain_until=soon())
+    assert (again.outcome, again.version_id) == (PutOutcome.EXISTS, landed.version_id)
+
+
 def test_put_once_keeps_the_first_object(store: S3ObjectStore) -> None:
     key = f"{RUN}/put-once"
 
-    assert store.put_once(key, b"first", soon()) is PutOutcome.CREATED
-    assert store.put_once(key, b"second", soon()) is PutOutcome.EXISTS
-    assert store.get(key) == b"first"
+    first = store.put_once(key, b"first", soon())
+    second = store.put_once(key, b"second", soon())
+
+    assert (first.outcome, second.outcome) == (PutOutcome.CREATED, PutOutcome.EXISTS)
+    assert second.version_id == first.version_id
+    assert store.get(key, first.version_id) == b"first"
+
+
+def test_the_first_version_is_found_across_listing_pages(
+    store: S3ObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(objects, "_LIST_PAGE", 1)
+    key = f"{RUN}/paged"
+    first = store.put_once(key, b"first", soon())
+    for body in (b"second", b"third"):
+        put_locked(app(), key, body)
+    put_locked(app(), f"{key}-longer", b"another key with the same prefix")
+
+    assert store.put_once(key, b"x", soon()) == objects.Stored(PutOutcome.EXISTS, first.version_id)
 
 
 def test_known_gap_minio_lets_the_application_lift_a_lock_with_the_bypass_header(
@@ -280,9 +367,10 @@ def test_known_gap_minio_lets_the_application_lift_a_lock_with_the_bypass_header
 ) -> None:
     """NOT the behaviour we want: the owner-accepted known gap R33, for local and CI only.
 
-    ``lpi-app`` has no ``s3:BypassGovernanceRetention``. S3 would refuse it; this MinIO lets
-    it shorten or remove a governance lock anyway. It still cannot delete, but whoever may
-    delete then needs no bypass. This test fails if MinIO ever starts refusing. See ADR-0010.
+    ``lpi-app`` has no ``s3:BypassGovernanceRetention``, yet this MinIO lets it shorten or
+    remove a governance lock. AWS documents that S3 refuses that; we have not tested it. It
+    still cannot delete, but whoever may delete then needs no bypass. This test fails if
+    MinIO ever starts refusing. See ADR-0010.
     """
     key = f"{RUN}/known-gap"
     store.put_once(key, b"evidence", soon())
@@ -309,6 +397,22 @@ def test_known_gap_minio_lets_the_application_lift_a_lock_with_the_bypass_header
 # -- refusals and failures --------------------------------------------------------------
 
 
+def test_more_versions_than_the_listing_bound_is_a_typed_failure(
+    store: S3ObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(objects, "_LIST_PAGE", 1)
+    monkeypatch.setattr(objects, "_LIST_PAGES", 2)
+    key = f"{RUN}/too-many"
+    store.put_once(key, b"first", soon())
+    for body in (b"second", b"third"):
+        put_locked(app(), key, body)
+
+    with pytest.raises(IngestError) as error:
+        store.put_once(key, b"x", soon())
+
+    failure(error.value, key, "versions")
+
+
 def test_data_over_the_limit_is_refused_before_it_is_sent(
     store: S3ObjectStore, kms: DevKms, scope: BatchScope
 ) -> None:
@@ -317,8 +421,9 @@ def test_data_over_the_limit_is_refused_before_it_is_sent(
 
     with pytest.raises(IngestError) as put:
         store.put_once(key, over, soon())
+    wrapped = new_wrapped_data_key(kms)
     with pytest.raises(IngestError) as landed:
-        land_chunk(store, kms, scope, 0, over, dek=new_data_key(), retain_until=soon())
+        land_chunk(store, kms, scope, 0, over, wrapped_dek=wrapped, retain_until=soon())
 
     assert put.value.code is ReasonCode.OBJECT_TOO_LARGE
     assert landed.value.code is ReasonCode.OBJECT_TOO_LARGE
@@ -333,7 +438,7 @@ def test_an_oversize_object_in_the_bucket_is_not_read(store: S3ObjectStore) -> N
         put_locked(app(), key, bytes(MAX_OBJECT_BYTES + 1), IfNoneMatch="*")
 
     with pytest.raises(IngestError) as refused:
-        store.get(key)
+        store.get(key, versions(key)[-1])
 
     assert refused.value.code is ReasonCode.OBJECT_TOO_LARGE
 
@@ -359,7 +464,7 @@ def test_a_missing_object_is_a_typed_failure(store: S3ObjectStore) -> None:
     key = f"{RUN}/nothing-here"
 
     with pytest.raises(IngestError) as error:
-        store.get(key)
+        store.get(key, str(UUIDv7Generator(SystemClock()).new()))
 
     failure(error.value, key, "404")
 
@@ -382,16 +487,76 @@ def test_an_unreachable_store_is_a_typed_failure(access: S3Access) -> None:
     with pytest.raises(IngestError) as put:
         unreachable.put_once(key, b"x", soon())
     with pytest.raises(IngestError) as got:
-        unreachable.get(key)
+        unreachable.get(key, "any-version")
 
     failure(put.value, key, "none")
     failure(got.value, key, "none")
 
 
 def test_the_settings_hide_the_secret(access: S3Access) -> None:
+    # Compared before asserting: a failing assert would otherwise print the secret.
+    secret = env("LPI_S3_SECRET")
+    matches = access.secret_key.get_secret_value() == secret
+    hidden = secret not in repr(access)
+
     assert access.access_key == APP_USER
-    assert access.secret_key.get_secret_value() == env("LPI_S3_SECRET")
-    assert access.secret_key.get_secret_value() not in repr(access)
+    assert matches, "the secret is not the one in the .env"
+    assert hidden, "the secret shows in the repr"
+
+
+@contextmanager
+def dripping_minio() -> Iterator[str]:
+    """A relay to the real MinIO that sends a reply's headers at once, then its body slowly."""
+    target = ("127.0.0.1", int(endpoint().rsplit(":", 1)[1]))
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def relay() -> None:
+        client_side, _ = listener.accept()
+        with client_side, socket.create_connection(target, timeout=10) as server_side:
+            client_side.settimeout(10)
+            request = b""
+            while b"\r\n\r\n" not in request:
+                request += client_side.recv(65536)
+            server_side.sendall(request)
+            reply = b""
+            while b"\r\n\r\n" not in reply:
+                reply += server_side.recv(65536)
+            head, _, body = reply.partition(b"\r\n\r\n")
+            client_side.sendall(head + b"\r\n\r\n")
+            for at in range(0, len(body), 8):
+                if stop.wait(0.1):
+                    return
+                try:
+                    client_side.sendall(body[at : at + 8])
+                except OSError:  # the reader gave up and closed
+                    return
+
+    thread = threading.Thread(target=relay, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+    finally:
+        stop.set()
+        listener.close()
+        thread.join(timeout=10)
+
+
+def test_a_read_that_drips_is_cut_off_at_the_deadline(
+    store: S3ObjectStore, access: S3Access
+) -> None:
+    key = f"{RUN}/drip"
+    stored = store.put_once(key, bytes(2000), soon())  # 25 s at 8 bytes per 0.1 s
+
+    with dripping_minio() as url:
+        slow = S3Access(url, access.access_key, access.secret_key)
+        started = SystemClock().now()
+        with pytest.raises(IngestError) as error:
+            S3ObjectStore(BUCKET, slow, get_deadline_s=1).get(key, stored.version_id)
+        took = SystemClock().now() - started
+
+    failure(error.value, key, "deadline")
+    assert took < timedelta(seconds=10)
 
 
 def test_an_env_file_without_the_secret_is_refused(tmp_path: Path) -> None:

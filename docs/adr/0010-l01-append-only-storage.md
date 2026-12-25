@@ -57,5 +57,12 @@ table, but Layer 01 writes the first blobs, before any lineage code exists.
   header, although it lacks `s3:BypassGovernanceRetention`; an explicit `Deny` did not help.
 - Write-once depends on the client sending `If-None-Match`: a plain PUT adds a newer version,
   while the original stays locked.
+- Readers therefore name the version that was landed (on a re-landing, the first one). Two
+  tests in `test_ing_objects.py` pin the gap:
+  `test_known_gap_minio_lets_the_application_lift_a_lock_with_the_bypass_header` and
+  `test_a_later_plain_put_does_not_change_what_is_read`.
 - Before any production use, a test against real S3 must show that the application can neither
-  shorten nor lift a lock.
+  shorten nor lift a lock, and that a plain PUT without `If-None-Match` cannot add a version
+  (for example by a bucket policy on the `s3:if-none-match` condition key, not yet tried).
+  Production also needs `s3:ListBucketVersions` to find a first version; MinIO allows that
+  listing under `s3:ListBucket`.

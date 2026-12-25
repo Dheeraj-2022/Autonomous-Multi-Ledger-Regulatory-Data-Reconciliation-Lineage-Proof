@@ -457,7 +457,9 @@ Scope, interfaces and tests are fixed here. Steps come in each phase's own plan 
 - Object lock (R33, [ADR-0010](../adr/0010-l01-append-only-storage.md)): the local MinIO lets
   `lpi-app` shorten or remove a `GOVERNANCE` lock with the bypass header, and write-once depends
   on the client sending `If-None-Match`. Accepted for local and CI only. Before any production
-  use, a test against real S3 must show that the application can neither shorten nor lift a lock.
+  use, a test against real S3 must show that the application can neither shorten nor lift a
+  lock, and that a plain PUT without `If-None-Match` cannot add a version. The policy will also
+  need `s3:ListBucketVersions` there.
 
 **What Phase 5 can honestly claim.** SAP, Fusion, Db2 for z/OS, SharePoint and mail need real test systems from a bank. Without them those connectors are labelled `NOT TESTED` or `TESTED: EMULATOR`, and I will not call Layer 01 done on that basis without your written acceptance. The `UNVERIFIED` items in the decisions document are settled at the start of the phase that needs them.
 
