@@ -5,15 +5,19 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import logging
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 import tracemalloc
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import IO, Any
 
 import duckdb
 import pyarrow as pa
@@ -22,7 +26,7 @@ import pytest
 
 from ledgerproof.core.canonical import canonical_bytes
 from ledgerproof.ingestion.contract.model import ContractError, SourceContract, load_contract
-from ledgerproof.ingestion.decode import worker
+from ledgerproof.ingestion.decode import client, protocol, worker
 from ledgerproof.ingestion.decode.client import ProcessRecordCore
 from ledgerproof.ingestion.decode.frames import (
     MAX_CHUNK_BYTES,
@@ -30,6 +34,7 @@ from ledgerproof.ingestion.decode.frames import (
     Missing,
     encode_frame,
     iter_frames,
+    split_records,
 )
 from ledgerproof.ingestion.decode.protocol import (
     DecodeResult,
@@ -462,7 +467,7 @@ def test_messages_are_length_prefixed_and_bounded() -> None:
 def test_a_reply_survives_the_round_trip() -> None:
     result = decode(record(), record(amount=b"x"), b"junk")
     data = encode_reply(result)
-    back = decode_reply(data, max_header_bytes=len(data))
+    back = decode_reply(data, max_header_bytes=len(data), max_records=3)
     assert back.rows.equals(result.rows)
     assert (back.spans, back.rejects) == (result.spans, result.rejects)
 
@@ -491,7 +496,7 @@ def test_worker_applies_the_limit_before_reading_input() -> None:
     out = io.BytesIO()
     assert worker.run(ARGV, stdin, out, limit) == 0
     assert seen == [(1000, 0)]
-    got = decode_reply(out.getvalue(), max_header_bytes=len(out.getvalue()))
+    got = decode_reply(out.getvalue(), max_header_bytes=len(out.getvalue()), max_records=1)
     assert got.rows.equals(REFERENCE.decode(chunk, SIM_GL).rows)
 
 
@@ -578,12 +583,104 @@ def test_the_real_worker_is_held_to_its_memory_limit() -> None:
     assert code_of(lambda: core.decode(chunk, SIM_GL)) is ReasonCode.DECODER_OVERSIZE
 
 
-def test_one_deadline_covers_the_whole_exchange() -> None:
+def test_one_deadline_covers_the_whole_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
     """The child takes 3 s to close stdout; the wait for its exit gets only what is left."""
-    core = fake_core("late-linger", timeout_s=4)
+    waits: list[float] = []
+
+    class Recording(subprocess.Popen[bytes]):
+        def wait(self, timeout: float | None = None) -> int:
+            waits.append(-1 if timeout is None else timeout)
+            return super().wait(timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", Recording)
+    core = fake_core("late-linger", timeout_s=6)
     started = time.monotonic()
     assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_TIMEOUT
-    assert time.monotonic() - started < 6  # two separate waits would take 7 s
+    assert time.monotonic() - started < 6 + client._REAP_SECONDS
+    assert 0 <= waits[0] <= 3  # a second full wait would be given 6
+
+
+@pytest.mark.parametrize("failing", [1, 2], ids=["sender", "receiver"])
+def test_a_thread_that_cannot_start_is_a_typed_crash(
+    monkeypatch: pytest.MonkeyPatch, failing: int
+) -> None:
+    """Both pipes are still closed: an open one would fail the run with a ResourceWarning."""
+    started: list[threading.Thread] = []
+    children: list[subprocess.Popen[bytes]] = []
+
+    class Exhausted(threading.Thread):
+        def start(self) -> None:
+            started.append(self)
+            if len(started) == failing:
+                msg = "can't start new thread"
+                raise RuntimeError(msg)
+            super().start()
+
+    class Kept(subprocess.Popen[bytes]):
+        def wait(self, timeout: float | None = None) -> int:
+            children.append(self)
+            return super().wait(timeout)
+
+    monkeypatch.setattr(threading, "Thread", Exhausted)
+    monkeypatch.setattr(subprocess, "Popen", Kept)
+    core = fake_core("exit=0")
+    assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_CRASHED
+    child = children[0]
+    assert child.stdin is not None
+    assert child.stdout is not None
+    assert child.stdin.closed
+    assert child.stdout.closed
+
+
+class _Held:
+    """A stdout that gives no end-of-file until released: a pipe some other process holds."""
+
+    def __init__(self, real: IO[bytes]) -> None:
+        self.real = real
+        self.release = threading.Event()
+        self.ended = threading.Event()
+        self.closed_by_parent = False
+
+    def read(self, size: int) -> bytes:
+        self.release.wait(30)
+        data = self.real.read(size)
+        if not data:
+            self.ended.set()
+        return data
+
+    def close(self) -> None:
+        self.closed_by_parent = True
+
+
+def test_a_reader_that_outlives_the_reap_is_recorded(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    held: list[_Held] = []
+
+    class Stuck(subprocess.Popen[bytes]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            assert self.stdout is not None
+            held.append(_Held(self.stdout))
+            self.stdout = held[0]  # type: ignore[assignment]  # a stand-in pipe
+
+    monkeypatch.setattr(subprocess, "Popen", Stuck)
+    monkeypatch.setattr(client, "_REAP_SECONDS", 1)
+    core = fake_core("exit=0", timeout_s=1)
+    try:
+        with caplog.at_level(logging.WARNING, logger=client.__name__):
+            code = code_of(lambda: core.decode(record(entry_id=b"SENTINEL"), SIM_GL))
+        assert code is ReasonCode.DECODER_TIMEOUT
+        assert not held[0].closed_by_parent  # closing under a read would block
+        [event] = caplog.records
+        assert re.fullmatch(
+            r"DECODER_TIMEOUT decoder_reader_outlived_reap object=journal_lines pid=[0-9]+",
+            event.getMessage(),
+        )
+    finally:
+        held[0].release.set()
+        assert held[0].ended.wait(30)
+        held[0].real.close()
 
 
 class _Unreapable(subprocess.Popen[bytes]):
@@ -814,22 +911,93 @@ def forged_header(spans: int) -> bytes:
     return b'{"rejects":[],"spans":[' + claimed + b'],"status":"ok"}'
 
 
-def test_a_reply_claiming_a_million_spans_is_refused_unparsed(tmp_path: Path) -> None:
-    core = reply(tmp_path, messages(forged_header(1_000_000), BODY))
+def traced(call: Callable[[], object]) -> int:
+    """The most memory Python held at once during ``call``."""
     tracemalloc.start()
     try:
-        assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_OVERSIZE
-        _, peak = tracemalloc.get_traced_memory()
+        call()
+        return tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert peak < 8 * 1024 * 1024  # the reply itself is over 40 MB
+
+
+def refused_as(code: ReasonCode, call: Callable[[], object]) -> Callable[[], None]:
+    def check() -> None:
+        assert code_of(call) is code
+
+    return check
+
+
+def test_a_reply_claiming_a_million_spans_is_refused_unparsed() -> None:
+    """The byte bound is generous here, so only the parent's record count can refuse it."""
+    header = forged_header(1_000_000)
+    data = messages(header, BODY)
+
+    def parse() -> object:
+        return decode_reply(data, max_header_bytes=len(header), max_records=3)
+
+    assert traced(refused_as(ReasonCode.DECODER_PROTOCOL, parse)) < 1024 * 1024
+
+
+def test_a_forged_header_inside_the_byte_bound_is_refused_unparsed(tmp_path: Path) -> None:
+    """100,000 six-byte records, and as many minimal spans as their byte bound has room for."""
+    chunk = encode_frame([]) * 100_000
+    held: list[object] = []
+
+    def frame() -> None:
+        found = split_records(chunk, len(SIM_GL.fields), SIM_GL.key_positions)
+        held.append(tuple(span for span, _ in found))
+
+    framing = traced(frame)
+    header_cap, _ = client._reply_bounds(len(chunk), held.pop(), SIM_GL)  # type: ignore[arg-type]
+    header = forged_header((header_cap - 64) // 42)
+    assert header_cap * 0.9 < len(header) <= header_cap
+    core = reply(tmp_path, messages(header, BODY))
+    peak = traced(refused_as(ReasonCode.DECODER_PROTOCOL, lambda: core.decode(chunk, SIM_GL)))
+    # The reply's bytes are held once, and nothing is built from them. Parsing costs 14 times.
+    assert peak < framing + 3 * len(header)
+
+
+def listing(member: bytes, item: bytes, count: int) -> bytes:
+    lists = {b"spans": b"", b"rejects": b""} | {member: b",".join([item] * count)}
+    return b'{"rejects":[%s],"spans":[%s],"status":"ok"}' % (lists[b"rejects"], lists[b"spans"])
+
+
+ONE_REJECT = b'{"code":"FIELD_MISSING","field":null,"index":0}'
+ESCAPED = b'{"\\u006fffset":0,"length":1,"native_key":""}'
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param(listing(b"spans", b'{"length":1,"native_key":"","offset":0}', 4), id="spans"),
+        pytest.param(listing(b"rejects", ONE_REJECT, 4), id="rejects"),
+        pytest.param(listing(b"rejects", b"null", 21), id="bare values"),
+        pytest.param(listing(b"spans", b"{}", 7), id="empty objects"),
+        pytest.param(listing(b"spans", b"[]", 1), id="nested lists"),
+        pytest.param(listing(b"spans", ESCAPED, 1), id="escaped keys"),
+    ],
+)
+def test_a_header_with_more_items_than_records_is_not_parsed(
+    monkeypatch: pytest.MonkeyPatch, header: bytes
+) -> None:
+    """Three records allow three spans and three rejects, whatever shape the excess has."""
+
+    def parsed(*args: object, **kwargs: object) -> object:
+        msg = "the header reached the parser"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(protocol._Reply, "model_validate_json", parsed)
+    data = messages(header, BODY)
+    call = lambda: decode_reply(data, max_header_bytes=len(header), max_records=3)  # noqa: E731
+    assert code_of(call) is ReasonCode.DECODER_PROTOCOL
 
 
 def test_a_header_larger_than_the_chunk_allows_is_refused_unparsed(tmp_path: Path) -> None:
     """Inside the reply's byte bound, but far more spans than the chunk has records."""
     header = forged_header(1000)
     data = messages(header, BODY)
-    call = lambda: decode_reply(data, max_header_bytes=len(header) - 1)  # noqa: E731
+    call = lambda: decode_reply(data, max_header_bytes=len(header) - 1, max_records=1000)  # noqa: E731
     assert code_of(call) is ReasonCode.DECODER_PROTOCOL
     core = reply(tmp_path, data)
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL

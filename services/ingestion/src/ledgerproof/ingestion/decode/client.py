@@ -8,6 +8,7 @@ thing only a second decoder could check; the control totals do that later.
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import sys
 import threading
@@ -32,6 +33,7 @@ from ledgerproof.ingestion.errors import IngestError, ReasonCode
 _WORKER: Final = "ledgerproof.ingestion.decode.worker"
 _REAP_SECONDS: Final = 10  # after the kill, one allowance for everything left to end
 _READ_BYTES: Final = 1024 * 1024
+_LOG: Final = logging.getLogger(__name__)
 
 
 def _send(pipe: BinaryIO, request: bytes) -> None:
@@ -62,10 +64,13 @@ def _reply_bounds(
 class ProcessRecordCore:
     """One child per ``decode``. ``commit`` stays here: the child never sees a key.
 
-    ``timeout_s`` bounds the whole exchange with the child. ``max_rss_bytes`` is not resident
-    memory: it is the child's address space on Linux (``RLIMIT_AS``), which counts what is only
-    reserved, and its committed memory on Windows. ``max_output_bytes`` caps the reply on top
-    of the bound worked out from each chunk.
+    ``timeout_s`` bounds the exchange with the child. If the child or its pipes must then be
+    collected, that takes up to 10 s more. The parent's own framing of the chunk and parsing of
+    the reply are outside both.
+
+    ``max_rss_bytes`` is not resident memory: it is the child's address space on Linux
+    (``RLIMIT_AS``), which counts what is only reserved, and its committed memory on Windows.
+    ``max_output_bytes`` caps the reply on top of the bound worked out from each chunk.
     """
 
     def __init__(
@@ -88,8 +93,8 @@ class ProcessRecordCore:
         spans = tuple(span for span, _ in found)
         header_bytes, reply_bytes = _reply_bounds(len(chunk), spans, contract)
         limit = min(reply_bytes, self._max_output_bytes)
-        output = self._exchange(encode_request(chunk, contract), limit)
-        result = decode_reply(output, max_header_bytes=header_bytes)
+        output = self._exchange(encode_request(chunk, contract), limit, contract.object)
+        result = decode_reply(output, max_header_bytes=header_bytes, max_records=len(spans))
         _check(result, chunk, spans, contract)
         return result
 
@@ -98,7 +103,7 @@ class ProcessRecordCore:
     ) -> list[bytes]:
         return commit_entries(chunk, spans, k_batch, start, schema)
 
-    def _exchange(self, request: bytes, limit: int) -> bytes:
+    def _exchange(self, request: bytes, limit: int, source_object: str) -> bytearray:
         """Run one child and return its stdout, within the time and size limits."""
         try:
             child = subprocess.Popen(  # noqa: S603 -- our own interpreter, no shell
@@ -128,8 +133,11 @@ class ProcessRecordCore:
         receiver = threading.Thread(target=receive, daemon=True)
         deadline = time.monotonic() + self._timeout_s
         try:
-            sender.start()
-            receiver.start()
+            try:
+                sender.start()
+                receiver.start()
+            except RuntimeError:  # no thread to be had: the decoder cannot be run
+                raise IngestError(ReasonCode.DECODER_CRASHED) from None
             receiver.join(self._timeout_s)
             if receiver.is_alive():
                 raise IngestError(ReasonCode.DECODER_TIMEOUT)
@@ -141,7 +149,16 @@ class ProcessRecordCore:
                 raise IngestError(ReasonCode.DECODER_TIMEOUT) from None
         finally:
             reaped = _reap(child, (sender, receiver))
-            if not receiver.is_alive():  # close() would wait for a read still in progress
+            if sender.ident is None:  # never started, so nothing else will close it
+                child.stdin.close()
+            if receiver.is_alive():  # close() would wait for its read, so the pipe stays open
+                _LOG.warning(
+                    "%s decoder_reader_outlived_reap object=%s pid=%d",
+                    ReasonCode.DECODER_TIMEOUT.value,
+                    source_object,
+                    child.pid,
+                )
+            else:
                 stdout.close()
             if not reaped:
                 raise IngestError(ReasonCode.DECODER_TIMEOUT)
@@ -149,7 +166,7 @@ class ProcessRecordCore:
             raise IngestError(ReasonCode.DECODER_OVERSIZE)
         if status != 0:
             raise IngestError(ReasonCode.DECODER_CRASHED)
-        return bytes(output)
+        return output
 
 
 def _reap(child: subprocess.Popen[bytes], threads: Sequence[threading.Thread]) -> bool:
@@ -165,6 +182,8 @@ def _reap(child: subprocess.Popen[bytes], threads: Sequence[threading.Thread]) -
     except subprocess.TimeoutExpired:
         reaped = False
     for thread in threads:
+        if thread.ident is None:  # it never started
+            continue
         thread.join(max(0, until - time.monotonic()))
     return reaped
 

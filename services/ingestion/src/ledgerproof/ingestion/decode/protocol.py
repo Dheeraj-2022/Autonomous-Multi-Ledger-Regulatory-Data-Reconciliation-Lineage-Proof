@@ -23,6 +23,7 @@ from ledgerproof.ingestion.errors import IngestError, ReasonCode
 PROTOCOL: Final = "lp/l01/decode/1"
 MAX_REQUEST_HEADER_BYTES: Final = 1024 * 1024
 _LENGTH: Final = 4
+_HEADER_LISTS: Final = 2  # spans and rejects
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,12 +179,42 @@ def _read_rows(data: bytes) -> pa.Table:
     return pa.ipc.open_stream(pa.py_buffer(data)).read_all()
 
 
-def decode_reply(data: bytes, *, max_header_bytes: int) -> DecodeResult:
+def _claims_too_much(data: bytes | bytearray, start: int, end: int, records: int) -> bool:
+    """Whether the header in ``data[start:end]`` holds more than ``records`` allow.
+
+    Counted in place, so nothing is built. An honest header has at most one span and one
+    reject per record, and no backslash. Every value the parser could build beyond the first
+    in its container needs a comma, and every container a bracket, so these counts bound it
+    whatever shape the header has.
+    """
+
+    def count(token: bytes) -> int:
+        return data.count(token, start, end)
+
+    return (
+        count(b"\\") > 0
+        or count(b"[") > _HEADER_LISTS
+        or count(b"{") > 1 + 2 * records
+        or count(b",") > 2 + 6 * records
+        or count(b'"offset"') > records
+        or count(b'"index"') > records
+    )
+
+
+def decode_reply(
+    data: bytes | bytearray, *, max_header_bytes: int, max_records: int
+) -> DecodeResult:
     """In the parent: parsed only. The caller still has to check every claim in it.
 
-    A parsed header costs many times its bytes, so one larger than an honest reply to this
-    chunk could be is refused before it is parsed.
+    A parsed header costs many times its bytes. So one that is larger than an honest reply to
+    this chunk could be, or claims more spans or rejects than the chunk has records, is
+    refused before it is parsed.
     """
+    header_end = _LENGTH + int.from_bytes(data[:_LENGTH], "big")
+    if header_end - _LENGTH > max_header_bytes or header_end > len(data):
+        raise _unreadable()
+    if _claims_too_much(data, _LENGTH, header_end, max_records):
+        raise _unreadable()
     stream = io.BytesIO(data)
     header_bytes = read_message(stream, max_header_bytes)
     row_bytes = read_message(stream, len(data))
