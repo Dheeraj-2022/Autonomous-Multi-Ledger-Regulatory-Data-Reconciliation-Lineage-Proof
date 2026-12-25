@@ -339,3 +339,52 @@ def test_default_runner_runs_a_real_process() -> None:
     result = stack.run_process([git, "--version"], capture=True)
     assert result.returncode == 0
     assert result.stdout.startswith("git version")
+
+
+L01_COMPOSE = "infra/compose/docker-compose.l01.yml"
+
+
+def add_extra_compose(root: Path) -> None:
+    (root / L01_COMPOSE).write_text(
+        "services:\n  roles:\n    image: z\n    restart: 'no'\n"
+        "    labels: {ledgerproof.oneshot: 'true'}\n",
+        encoding="utf-8",
+    )
+
+
+def compose_files(call: list[str]) -> list[str]:
+    return [Path(call[i + 1]).name for i, arg in enumerate(call) if arg == "-f"]
+
+
+def test_main_up_with_a_second_compose_file_waits_for_its_services(
+    mini_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_extra_compose(mini_root)
+    rows = [row("db", "running", "healthy"), row("init", "exited"), row("roles", "exited")]
+    fake = FakeDocker(ps_rows=rows)
+    assert stack.main(["--file", L01_COMPOSE, "up"], root=mini_root, runner=fake) == 0
+    assert all(
+        compose_files(call) == ["docker-compose.yml", "docker-compose.l01.yml"]
+        for call in fake.calls
+    )
+
+    clock = FakeTime()
+    fake = FakeDocker(ps_rows=rows[:2])
+    code = stack.main(
+        ["--file", L01_COMPOSE, "up", "--timeout", "5"],
+        root=mini_root,
+        runner=fake,
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+    )
+    assert code == 1
+    assert "roles: not created yet" in capsys.readouterr().err
+
+
+def test_main_pull_and_down_pass_the_second_compose_file(mini_root: Path) -> None:
+    add_extra_compose(mini_root)
+    for command in ("pull", "down"):
+        fake = FakeDocker()
+        assert stack.main(["--file", L01_COMPOSE, command], root=mini_root, runner=fake) == 0
+        assert fake.calls
+        assert all("docker-compose.l01.yml" in compose_files(call) for call in fake.calls)

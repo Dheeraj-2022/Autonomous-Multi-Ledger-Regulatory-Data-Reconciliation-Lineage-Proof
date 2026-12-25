@@ -272,3 +272,13 @@ def test_main_passes_on_repo_and_fails_on_bad_file(
     )
     assert check_compose.main(["--file", str(path)]) == 1
     assert "not pinned by digest" in capsys.readouterr().out
+
+
+def test_the_l01_compose_file_holds_the_roles_one_shot_and_passes_the_policy() -> None:
+    path = ROOT / "infra/compose/docker-compose.l01.yml"
+    compose = check_compose.load_compose(path)
+    assert check_compose.main(["--file", str(path)]) == 0
+    roles = compose["services"]["ingest-roles"]
+    assert check_compose.is_oneshot(roles)
+    base = check_compose.load_compose(ROOT / check_compose.COMPOSE_FILE)
+    assert roles["image"] == base["services"]["postgres"]["image"]

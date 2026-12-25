@@ -99,3 +99,25 @@ def test_compose_env_file_is_gitignored() -> None:
         ["git", "check-ignore", "-q", "infra/compose/.env"], cwd=ROOT, check=False
     )
     assert result.returncode == 0
+
+
+def test_init_adds_the_ingest_passwords_and_keeps_every_old_line(tmp_path: Path) -> None:
+    """An L00 file gains the L01 keys; volumes depend on the values it already holds."""
+    path = tmp_path / ".env"
+    dev_env.init(path)
+    added = ("INGEST_OWNER_PASSWORD", "INGEST_APP_PASSWORD")
+    assert set(added) <= set(dev_env.PASSWORD_LIKE)
+    old = [
+        line
+        for line in path.read_bytes().splitlines(keepends=True)
+        if not line.startswith(tuple(f"{name}=".encode() for name in added))
+    ]
+    old.append(b"LP_POSTGRES_PORT=6543\n")
+    path.write_bytes(b"".join(old))
+
+    result = dev_env.init(path)
+
+    new = path.read_bytes().splitlines(keepends=True)
+    assert set(result.created) == set(added)
+    assert [line for line in old if line not in new] == []
+    assert len(new) == len(old) + len(added)

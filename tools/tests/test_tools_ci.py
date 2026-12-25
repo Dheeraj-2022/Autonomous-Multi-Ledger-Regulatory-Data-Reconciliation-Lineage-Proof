@@ -311,3 +311,12 @@ def test_l01_stack_tests_are_selected_only_by_their_own_target() -> None:
         "integration_l01",
         "slow and not integration_l01",
     ]
+
+
+def test_l01_targets_use_both_compose_files_and_lint_covers_the_second() -> None:
+    recipes = (ROOT / "Makefile").read_text(encoding="utf-8")
+    extra = "infra/compose/docker-compose.l01.yml"
+    assert f"python -m tools.check_compose --file {extra}" in recipes
+    assert f"python -m tools.stack --file {extra} pull" in recipes
+    assert f"python -m tools.stack --file {extra} up" in recipes
+    assert "python -m ledgerproof.ingestion.store.migrate" in recipes

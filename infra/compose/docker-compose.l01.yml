@@ -1,0 +1,27 @@
+# Layer 01 additions to the local stack. Always used together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.l01.yml ...
+# The rules of the base file apply here too (tools/check_compose.py). Tasks 6 and 8 add services.
+name: ledgerproof
+
+services:
+  # The base stack's initdb scripts ran once, when the volume was created, so the L01 roles and
+  # databases are added by this rerunnable one-shot. It never touches the L00 roles or databases.
+  ingest-roles:
+    restart: "no"
+    labels:
+      ledgerproof.oneshot: "true"
+    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: postgres
+      PGCONNECT_TIMEOUT: "10"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      INGEST_OWNER_PASSWORD: ${INGEST_OWNER_PASSWORD:?run make up-L01}
+      INGEST_APP_PASSWORD: ${INGEST_APP_PASSWORD:?run make up-L01}
+    volumes:
+      - ./postgres/ingest:/ingest:ro
+    entrypoint: ["psql", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-f", "/ingest/roles.sql"]

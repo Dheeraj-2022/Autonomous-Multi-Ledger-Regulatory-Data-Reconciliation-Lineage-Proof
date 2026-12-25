@@ -5,7 +5,10 @@ plan D4) and polls ``docker compose ps`` until every long-running service is hea
 every one-shot has exited 0. It prints ``stack healthy in N.Ns`` or, on failure or
 timeout, each unready service's last 50 log lines, and exits 1.
 
-Usage: ``python -m tools.stack {pull,up,down} [--timeout 180] [--volumes]``
+``--file`` adds a compose file on top of the base one (repeatable), for a later layer's
+services.
+
+Usage: ``python -m tools.stack [--file PATH] {pull,up,down} [--timeout 180] [--volumes]``
 """
 
 from __future__ import annotations
@@ -55,8 +58,9 @@ def run_process(argv: list[str], *, capture: bool) -> subprocess.CompletedProces
     return subprocess.run(argv, capture_output=capture, text=True, encoding="utf-8", check=False)
 
 
-def compose_argv(root: Path, *args: str) -> list[str]:
+def compose_argv(root: Path, *args: str, extra_files: Sequence[Path] = ()) -> list[str]:
     compose_dir = root / COMPOSE_DIR
+    extra = [part for path in extra_files for part in ("-f", str(root / path))]
     return [
         "docker",
         "compose",
@@ -64,6 +68,7 @@ def compose_argv(root: Path, *args: str) -> list[str]:
         str(compose_dir),
         "-f",
         str(compose_dir / "docker-compose.yml"),
+        *extra,
         "--env-file",
         str(compose_dir / ".env"),
         *args,
@@ -151,6 +156,9 @@ def main(
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.stack")
+    parser.add_argument(
+        "--file", type=Path, action="append", default=[], help="extra compose file, on the base one"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("pull", help="pull pinned images and build derived ones")
     up = sub.add_parser("up", help="start the stack and wait until healthy")
@@ -163,33 +171,41 @@ def main(
     dev_env.init(root / dev_env.ENV_FILE)
 
     def compose(*cmd: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-        return runner(compose_argv(root, *cmd), capture=capture)
+        return runner(compose_argv(root, *cmd, extra_files=args.file), capture=capture)
+
+    files = [check_compose.COMPOSE_FILE, *args.file]
 
     if args.command == "pull":
         if compose("pull", "--ignore-buildable").returncode != 0:
             return 1
         # Into the image store, not just BuildKit's cache: gate-L00 step 0 inspects them.
-        for base in check_compose.build_bases(root / COMPOSE_DIR / "docker-compose.yml"):
-            if runner(["docker", "pull", base], capture=False).returncode != 0:
-                return 1
+        for path in files:
+            for base in check_compose.build_bases(root / path):
+                if runner(["docker", "pull", base], capture=False).returncode != 0:
+                    return 1
         return 0 if compose("build", "--pull").returncode == 0 else 1
     if args.command == "down":
         extra = ("--volumes",) if args.volumes else ()
         return compose("down", "--remove-orphans", *extra).returncode
-    return _up(root, compose, timeout_s=args.timeout, monotonic=monotonic, sleep=sleep)
+    return _up(root, files, compose, timeout_s=args.timeout, monotonic=monotonic, sleep=sleep)
 
 
 def _up(
     root: Path,
+    files: Sequence[Path],
     compose: Callable[..., subprocess.CompletedProcess[str]],
     *,
     timeout_s: float,
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> int:
-    spec = check_compose.load_compose(root / check_compose.COMPOSE_FILE)
-    services = list(spec.get("services", {}))
-    oneshots = {n for n, s in spec["services"].items() if check_compose.is_oneshot(s)}
+    specs = {
+        name: spec
+        for path in files
+        for name, spec in check_compose.load_compose(root / path).get("services", {}).items()
+    }
+    services = list(specs)
+    oneshots = {n for n, s in specs.items() if check_compose.is_oneshot(s)}
 
     def probe() -> list[ServiceState]:
         return parse_ps(compose("ps", "--all", "--format", "json", capture=True).stdout)

@@ -49,6 +49,7 @@ STACK_ONLY: tuple[str, ...] = (
     f"{_INGESTION}/store/metadata.py",
     f"{_INGESTION}/store/objects.py",
     f"{_INGESTION}/store/migrate.py",
+    f"{_INGESTION}/store/settings.py",
 )
 
 

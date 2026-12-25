@@ -9,7 +9,7 @@
 UV := uv run --frozen
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-integration-L01 test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00 scale-L00
+.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-integration-L01 pull-L01 up-L01 test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00 scale-L00
 
 help: ## list targets
 	$(UV) python -m tools.make_help Makefile
@@ -29,6 +29,7 @@ lint-host: ## lint without containers: ruff, format, import contracts, compose p
 	$(UV) ruff format --check .
 	$(UV) lint-imports --no-cache
 	$(UV) python -m tools.check_compose
+	$(UV) python -m tools.check_compose --file infra/compose/docker-compose.l01.yml
 	$(UV) python -m tools.ts lint
 
 lint: lint-host ## lint-host + containerised semgrep (float-ban, implicit-round, no-skip) and actionlint
@@ -61,6 +62,13 @@ pull: ## pull/build all pinned images (prerequisite for `make up`)
 
 up: ## boot the local stack and wait until healthy (< 180 s)
 	$(UV) python -m tools.stack up --timeout 180
+
+pull-L01: ## pull/build the images of the base stack plus the L01 additions
+	$(UV) python -m tools.stack --file infra/compose/docker-compose.l01.yml pull
+
+up-L01: ## boot the stack with the L01 additions, then migrate both L01 databases
+	$(UV) python -m tools.stack --file infra/compose/docker-compose.l01.yml up --timeout 180
+	$(UV) python -m ledgerproof.ingestion.store.migrate
 
 down: ## stop the local stack (keeps volumes)
 	$(UV) python -m tools.stack down

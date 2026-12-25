@@ -30,6 +30,8 @@ PASSWORD_LIKE: Final = (
     "NEXTAUTH_SECRET",
     "SALT",
     "LANGFUSE_INIT_USER_PASSWORD",
+    "INGEST_OWNER_PASSWORD",
+    "INGEST_APP_PASSWORD",
 )
 
 _GENERATORS: Final[dict[str, Callable[[], str]]] = {
