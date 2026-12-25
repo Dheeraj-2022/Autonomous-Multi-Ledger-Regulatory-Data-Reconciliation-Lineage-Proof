@@ -12,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-import tracemalloc
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
@@ -24,9 +23,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from ledgerproof.core.canonical import canonical_bytes
 from ledgerproof.ingestion.contract.model import ContractError, SourceContract, load_contract
-from ledgerproof.ingestion.decode import client, protocol, worker
+from ledgerproof.ingestion.decode import client, worker
 from ledgerproof.ingestion.decode.client import ProcessRecordCore
 from ledgerproof.ingestion.decode.frames import (
     MAX_CHUNK_BYTES,
@@ -34,7 +32,6 @@ from ledgerproof.ingestion.decode.frames import (
     Missing,
     encode_frame,
     iter_frames,
-    split_records,
 )
 from ledgerproof.ingestion.decode.protocol import (
     DecodeResult,
@@ -43,6 +40,7 @@ from ledgerproof.ingestion.decode.protocol import (
     decode_reply,
     encode_reply,
     encode_request,
+    encode_spans,
     read_message,
     write_message,
 )
@@ -56,6 +54,8 @@ SIM_GL_PATH = ROOT / "config" / "sources" / "sim_gl.v1.yaml"
 FAKE = Path(__file__).with_name("ing_fake_decoder.py")
 SIM_GL = load_contract(SIM_GL_PATH, SCHEMA_PATH)
 REFERENCE = ReferenceRecordCore()
+NAMES = tuple(field.name for field in SIM_GL.fields)
+MEASURE = Path(__file__).with_name("ing_peak_memory.py")
 
 Column = bytes | None | Missing
 GOOD: dict[str, Column] = {
@@ -466,8 +466,7 @@ def test_messages_are_length_prefixed_and_bounded() -> None:
 
 def test_a_reply_survives_the_round_trip() -> None:
     result = decode(record(), record(amount=b"x"), b"junk")
-    data = encode_reply(result)
-    back = decode_reply(data, max_header_bytes=len(data), max_records=3)
+    back = decode_reply(encode_reply(result, NAMES), spans=result.spans, fields=NAMES)
     assert back.rows.equals(result.rows)
     assert (back.spans, back.rejects) == (result.spans, result.rejects)
 
@@ -496,8 +495,9 @@ def test_worker_applies_the_limit_before_reading_input() -> None:
     out = io.BytesIO()
     assert worker.run(ARGV, stdin, out, limit) == 0
     assert seen == [(1000, 0)]
-    got = decode_reply(out.getvalue(), max_header_bytes=len(out.getvalue()), max_records=1)
-    assert got.rows.equals(REFERENCE.decode(chunk, SIM_GL).rows)
+    expected = REFERENCE.decode(chunk, SIM_GL)
+    got = decode_reply(out.getvalue(), spans=expected.spans, fields=NAMES)
+    assert got.rows.equals(expected.rows)
 
 
 def test_worker_exit_codes() -> None:
@@ -597,7 +597,9 @@ def test_one_deadline_covers_the_whole_exchange(monkeypatch: pytest.MonkeyPatch)
     started = time.monotonic()
     assert code_of(lambda: core.decode(record(), SIM_GL)) is ReasonCode.DECODER_TIMEOUT
     assert time.monotonic() - started < 6 + client._REAP_SECONDS
-    assert 0 <= waits[0] <= 3  # a second full wait would be given 6
+    # A second full wait would be given 6. If end-of-file never came (a stall, or a child that
+    # took over 3 s to start), there is no exit wait, only the reap's.
+    assert all(wait <= 3 or wait == client._REAP_SECONDS for wait in waits)
 
 
 @pytest.mark.parametrize("failing", [1, 2], ids=["sender", "receiver"])
@@ -757,7 +759,7 @@ def longer(span: object, by: int) -> object:
     ],
 )
 def test_spans_must_tile_the_chunk(tmp_path: Path, result: DecodeResult) -> None:
-    core = reply(tmp_path, encode_reply(result))
+    core = reply(tmp_path, encode_reply(result, NAMES))
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.SPANS_DO_NOT_TILE
 
 
@@ -797,10 +799,6 @@ KEYS = [FIRST.native_key, SECOND.native_key]
             lie(rejects=(Reject(0, ReasonCode.FIELD_MISSING, None),)), id="row and reject"
         ),
         pytest.param(lie(rejects=(Reject(3, ReasonCode.FIELD_MISSING, None),)), id="index past"),
-        pytest.param(lie(rejects=(Reject(-1, ReasonCode.FIELD_MISSING, None),)), id="index below"),
-        pytest.param(
-            lie(rejects=(Reject(2, ReasonCode.FIELD_MISSING, "nope"),)), id="unknown field"
-        ),
         pytest.param(lie(rows=with_column("_lp_offset", [0, 1])), id="row offset"),
         pytest.param(lie(rows=with_column("_lp_offset", [0, 0])), id="span used twice"),
         pytest.param(lie(rows=with_column("_lp_length", [FIRST.length, None])), id="row length"),
@@ -815,7 +813,7 @@ KEYS = [FIRST.native_key, SECOND.native_key]
     ],
 )
 def test_lying_results_are_refused(tmp_path: Path, result: DecodeResult) -> None:
-    core = reply(tmp_path, encode_reply(result))
+    core = reply(tmp_path, encode_reply(result, NAMES))
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
@@ -829,7 +827,7 @@ def test_a_row_on_a_malformed_record_is_refused(tmp_path: Path) -> None:
         rows=pa.Table.from_pylist([rows, fake], schema=honest.rows.schema),
         rejects=(),
     )
-    core = reply(tmp_path, encode_reply(result))
+    core = reply(tmp_path, encode_reply(result, NAMES))
     assert code_of(lambda: core.decode(chunk, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
@@ -838,20 +836,25 @@ def test_invalid_row_data_is_refused(tmp_path: Path) -> None:
     index = HONEST.rows.schema.get_field_index("description")
     bad = pa.array([b"\xff", b"\xff"], pa.binary()).view(pa.string())
     rows = HONEST.rows.set_column(index, HONEST.rows.schema.field(index), bad)
-    core = reply(tmp_path, encode_reply(lie(rows=rows)))
+    core = reply(tmp_path, encode_reply(lie(rows=rows), NAMES))
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
-def messages(header: bytes, body: bytes) -> bytes:
+def messages(spans: bytes, rejects: bytes, rows: bytes) -> bytes:
     stream = io.BytesIO()
-    write_message(stream, header)
-    write_message(stream, body)
+    for message in (spans, rejects, rows):
+        write_message(stream, message)
     return stream.getvalue()
 
 
-HONEST_REPLY = encode_reply(HONEST)
-HEADER = read_message(io.BytesIO(HONEST_REPLY), len(HONEST_REPLY))
-BODY = HONEST_REPLY[len(HEADER) + 8 :]
+HONEST_REPLY = encode_reply(HONEST, NAMES)
+_parts = io.BytesIO(HONEST_REPLY)
+SPANS, REJECTS, BODY = (read_message(_parts, len(HONEST_REPLY)) for _ in range(3))
+
+
+def reject(index: int, code: int, field: int) -> bytes:
+    """One reject as it travels: u32 span index, u8 code, u16 field (0 is none)."""
+    return index.to_bytes(4, "big") + bytes([code]) + field.to_bytes(2, "big")
 
 
 @pytest.mark.parametrize(
@@ -860,15 +863,13 @@ BODY = HONEST_REPLY[len(HEADER) + 8 :]
         pytest.param(b"", id="nothing"),
         pytest.param(b"not a reply", id="garbage"),
         pytest.param(HONEST_REPLY + b"x", id="trailing bytes"),
-        pytest.param(messages(b"{", BODY), id="not JSON"),
-        pytest.param(messages(b"[" * 500, BODY), id="deeply nested"),
-        pytest.param(messages(HEADER.replace(b'"ok"', b'"no"'), BODY), id="status"),
-        pytest.param(messages(HEADER.replace(b"AMOUNT_", b"AMOUNTX"), BODY), id="unknown code"),
-        pytest.param(
-            messages(HEADER.replace(b'"native_key":"', b'"native_key":"zz'), BODY), id="hex"
-        ),
-        pytest.param(messages(HEADER, b"not arrow"), id="not Arrow"),
-        pytest.param(messages(HEADER, BODY[: len(BODY) // 2]), id="truncated Arrow"),
+        pytest.param(HONEST_REPLY[:6], id="cut inside the spans"),
+        pytest.param(messages(SPANS, REJECTS[:-1], BODY), id="part of a reject"),
+        pytest.param(messages(SPANS, reject(2, 200, 0), BODY), id="unknown code"),
+        pytest.param(messages(SPANS, reject(2, 0, 12), BODY), id="unknown field"),
+        pytest.param(messages(SPANS, reject(2**32 - 1, 0, 0), BODY), id="index past"),
+        pytest.param(messages(SPANS, REJECTS, b"not arrow"), id="not Arrow"),
+        pytest.param(messages(SPANS, REJECTS, BODY[: len(BODY) // 2]), id="truncated Arrow"),
     ],
 )
 def test_unreadable_replies_are_refused(tmp_path: Path, data: bytes) -> None:
@@ -887,13 +888,13 @@ def arrow_stream(rows: pa.Table, compression: str | None = None) -> bytes:
 @pytest.mark.parametrize("compression", ["lz4", "zstd"])
 def test_a_compressed_reply_is_refused(tmp_path: Path, compression: str) -> None:
     """Decompression would let a small reply grow far past the output bound."""
-    core = reply(tmp_path, messages(HEADER, arrow_stream(HONEST.rows, compression)))
+    core = reply(tmp_path, messages(SPANS, REJECTS, arrow_stream(HONEST.rows, compression)))
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
 def test_a_dictionary_batch_is_refused(tmp_path: Path) -> None:
     rows = pa.table({"a": pa.array(["x", "x"]).dictionary_encode()})
-    core = reply(tmp_path, messages(HEADER, arrow_stream(rows)))
+    core = reply(tmp_path, messages(SPANS, REJECTS, arrow_stream(rows)))
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
@@ -905,110 +906,89 @@ def test_an_honest_replayed_reply_is_accepted(tmp_path: Path) -> None:
 # ------------------------------------------------------------------------------ bounds
 
 
-def forged_header(spans: int) -> bytes:
-    span = canonical_bytes({"offset": 0, "length": 1, "native_key": ""})
-    claimed = b",".join([span] * spans)
-    return b'{"rejects":[],"spans":[' + claimed + b'],"status":"ok"}'
+RECORDS = 100_000
+SPAN = encode_spans(REFERENCE.decode(encode_frame([]), SIM_GL).spans)  # one six-byte record's
+ONE_REJECT = reject(0, 0, 0)
 
 
-def traced(call: Callable[[], object]) -> int:
-    """The most memory Python held at once during ``call``."""
-    tracemalloc.start()
-    try:
-        call()
-        return tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+def measured(tmp_path: Path, data: bytes) -> tuple[str, int]:
+    """Refuse ``data`` as the reply to 100,000 records, in a process of its own."""
+    path = tmp_path / "forged.bin"
+    path.write_bytes(data)
+    done = subprocess.run(
+        [sys.executable, str(MEASURE), str(path), str(RECORDS)],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    outcome, growth = done.stdout.split()
+    return outcome.decode("ascii"), int(growth)
 
 
-def refused_as(code: ReasonCode, call: Callable[[], object]) -> Callable[[], None]:
-    def check() -> None:
-        assert code_of(call) is code
-
-    return check
+def honest_spans() -> bytes:
+    """The spans of 100,000 six-byte records, as the parent writes them."""
+    return encode_spans(REFERENCE.decode(encode_frame([]) * RECORDS, SIM_GL).spans)
 
 
-def test_a_reply_claiming_a_million_spans_is_refused_unparsed() -> None:
-    """The byte bound is generous here, so only the parent's record count can refuse it."""
-    header = forged_header(1_000_000)
-    data = messages(header, BODY)
-
-    def parse() -> object:
-        return decode_reply(data, max_header_bytes=len(header), max_records=3)
-
-    assert traced(refused_as(ReasonCode.DECODER_PROTOCOL, parse)) < 1024 * 1024
+def items(item: bytes, count: int) -> bytes:
+    return b"[" + b",".join([item] * count) + b"]"
 
 
-def test_a_forged_header_inside_the_byte_bound_is_refused_unparsed(tmp_path: Path) -> None:
-    """100,000 six-byte records, and as many minimal spans as their byte bound has room for."""
-    chunk = encode_frame([]) * 100_000
-    held: list[object] = []
-
-    def frame() -> None:
-        found = split_records(chunk, len(SIM_GL.fields), SIM_GL.key_positions)
-        held.append(tuple(span for span, _ in found))
-
-    framing = traced(frame)
-    header_cap, _ = client._reply_bounds(len(chunk), held.pop(), SIM_GL)  # type: ignore[arg-type]
-    header = forged_header((header_cap - 64) // 42)
-    assert header_cap * 0.9 < len(header) <= header_cap
-    core = reply(tmp_path, messages(header, BODY))
-    peak = traced(refused_as(ReasonCode.DECODER_PROTOCOL, lambda: core.decode(chunk, SIM_GL)))
-    # The reply's bytes are held once, and nothing is built from them. Parsing costs 14 times.
-    assert peak < framing + 3 * len(header)
-
-
-def listing(member: bytes, item: bytes, count: int) -> bytes:
-    lists = {b"spans": b"", b"rejects": b""} | {member: b",".join([item] * count)}
-    return b'{"rejects":[%s],"spans":[%s],"status":"ok"}' % (lists[b"rejects"], lists[b"spans"])
-
-
-ONE_REJECT = b'{"code":"FIELD_MISSING","field":null,"index":0}'
-ESCAPED = b'{"\\u006fffset":0,"length":1,"native_key":""}'
+HONEST_SIZE = RECORDS * len(SPAN)  # 2 MB: a spans message may be no longer than this
 
 
 @pytest.mark.parametrize(
-    "header",
+    ("spans", "rejects", "code"),
     [
-        pytest.param(listing(b"spans", b'{"length":1,"native_key":"","offset":0}', 4), id="spans"),
-        pytest.param(listing(b"rejects", ONE_REJECT, 4), id="rejects"),
-        pytest.param(listing(b"rejects", b"null", 21), id="bare values"),
-        pytest.param(listing(b"spans", b"{}", 7), id="empty objects"),
-        pytest.param(listing(b"spans", b"[]", 1), id="nested lists"),
-        pytest.param(listing(b"spans", ESCAPED, 1), id="escaped keys"),
+        # Longer than the parent's own: refused by its length.
+        pytest.param(items(b"null", 600_000), b"", "DECODER_PROTOCOL", id="nulls"),
+        pytest.param(items(b"1", 1_500_000), b"", "DECODER_PROTOCOL", id="numbers"),
+        pytest.param(items(b'"a"', 600_000), b"", "DECODER_PROTOCOL", id="strings"),
+        pytest.param(items(b"{}", 900_000), b"", "DECODER_PROTOCOL", id="objects"),
+        # Short enough to be compared, and walked to name the refusal.
+        pytest.param(items(b"null", 300_000), b"", "SPANS_DO_NOT_TILE", id="nulls that fit"),
+        pytest.param(items(b"{}", 500_000), b"", "SPANS_DO_NOT_TILE", id="objects that fit"),
+        pytest.param(bytes(HONEST_SIZE), b"", "SPANS_DO_NOT_TILE", id="zeros that fit"),
+        pytest.param(
+            None,  # the parent's own
+            ONE_REJECT * (RECORDS + 1),
+            "DECODER_PROTOCOL",
+            id="one reject too many",
+        ),
     ],
 )
-def test_a_header_with_more_items_than_records_is_not_parsed(
-    monkeypatch: pytest.MonkeyPatch, header: bytes
+def test_a_forged_reply_is_refused_without_building_from_it(
+    tmp_path: Path, spans: bytes | None, rejects: bytes, code: str
 ) -> None:
-    """Three records allow three spans and three rejects, whatever shape the excess has."""
+    """Parsing 600,000 of these items took over 270 MB. Whatever the reply holds, the process
+    now grows only by the parent's own encoding of its spans, about 17 MB.
+    """
+    sent = honest_spans() if spans is None else spans
+    outcome, growth = measured(tmp_path, messages(sent, rejects, b""))
+    assert outcome == code
+    assert growth < 32 * 1024 * 1024
 
-    def parsed(*args: object, **kwargs: object) -> object:
-        msg = "the header reached the parser"
-        raise AssertionError(msg)
 
-    monkeypatch.setattr(protocol._Reply, "model_validate_json", parsed)
-    data = messages(header, BODY)
-    call = lambda: decode_reply(data, max_header_bytes=len(header), max_records=3)  # noqa: E731
+def test_spans_that_are_not_the_parents_are_not_parsed() -> None:
+    """A million spans of the right shape: the length alone refuses them."""
+    data = messages(SPAN * 1_000_000, b"", BODY)
+    call = lambda: decode_reply(data, spans=HONEST.spans, fields=NAMES)  # noqa: E731
     assert code_of(call) is ReasonCode.DECODER_PROTOCOL
 
 
-def test_a_header_larger_than_the_chunk_allows_is_refused_unparsed(tmp_path: Path) -> None:
-    """Inside the reply's byte bound, but far more spans than the chunk has records."""
-    header = forged_header(1000)
-    data = messages(header, BODY)
-    call = lambda: decode_reply(data, max_header_bytes=len(header) - 1, max_records=1000)  # noqa: E731
-    assert code_of(call) is ReasonCode.DECODER_PROTOCOL
-    core = reply(tmp_path, data)
-    assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
-
-
-def test_a_reply_of_many_record_batches_is_refused(tmp_path: Path) -> None:
-    sink = pa.BufferOutputStream()
-    with pa.ipc.new_stream(sink, HONEST.rows.schema) as writer:
-        writer.write_table(HONEST.rows, max_chunksize=1)
-    core = reply(tmp_path, messages(HEADER, sink.getvalue().to_pybytes()))
-    assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
+def test_fields_named_like_protocol_words_are_honest(tmp_path: Path) -> None:
+    contract = contract_of(
+        contract_dict(
+            fields=[
+                ID,
+                {"name": "index", "type": "integer", "nullable": False},
+                {"name": "offset", "type": "integer", "nullable": False},
+            ]
+        )
+    )
+    chunk = encode_frame([b"1", b"x", b"2"]) * 3 + encode_frame([b"2", b"1", b"x"]) * 3
+    got = ProcessRecordCore(timeout_s=30).decode(chunk, contract)
+    assert [r.field for r in got.rejects] == ["index"] * 3 + ["offset"] * 3
 
 
 LONG = [f"{'f' * 60}{n:03}" for n in range(40)]
@@ -1034,7 +1014,9 @@ def test_honest_replies_fit_the_bound(
     tmp_path: Path, contract: SourceContract, chunk: bytes
 ) -> None:
     expected = REFERENCE.decode(chunk, contract)
-    got = reply(tmp_path, encode_reply(expected)).decode(chunk, contract)
+    got = reply(tmp_path, encode_reply(expected, [f.name for f in contract.fields])).decode(
+        chunk, contract
+    )
     assert got.rows.equals(expected.rows)
     assert got.rejects == expected.rejects
 

@@ -1,8 +1,8 @@
 """``RecordCore`` over a child process, and the parent's checks on what the child claims.
 
-The child is untrusted (design TB3). Its reply is used only after the parent has found the
-same spans and native keys in the chunk itself, matched every span to exactly one row or
-reject, and checked the rows against the contract's schema. Values inside a row are the one
+The child is untrusted (design TB3). Its reply is used only if its spans are, byte for byte,
+the ones the parent found in the chunk itself, every span is matched to exactly one row or
+reject, and the rows fit the contract's schema. Values inside a row are the one
 thing only a second decoder could check; the control totals do that later.
 """
 
@@ -19,13 +19,14 @@ from typing import BinaryIO, Final
 import pyarrow as pa
 
 from ledgerproof.ingestion.contract.model import SourceContract
-from ledgerproof.ingestion.decode.frames import (
-    MAX_CHUNK_BYTES,
-    RecordSpan,
-    check_tiling,
-    split_records,
+from ledgerproof.ingestion.decode.frames import MAX_CHUNK_BYTES, RecordSpan, split_records
+from ledgerproof.ingestion.decode.protocol import (
+    REJECT_BYTES,
+    DecodeResult,
+    decode_reply,
+    encode_request,
+    encode_spans,
 )
-from ledgerproof.ingestion.decode.protocol import DecodeResult, decode_reply, encode_request
 from ledgerproof.ingestion.decode.reference import arrow_schema, commit_entries
 from ledgerproof.ingestion.decode.worker import EXIT_MEMORY
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
@@ -44,21 +45,18 @@ def _send(pipe: BinaryIO, request: bytes) -> None:
         pass
 
 
-def _reply_bounds(
-    chunk_length: int, spans: Sequence[RecordSpan], contract: SourceContract
-) -> tuple[int, int]:
-    """The most bytes an honest reply to this chunk has: its header, and the whole of it.
+def _reply_bound(chunk_length: int, spans: Sequence[RecordSpan], contract: SourceContract) -> int:
+    """The most bytes an honest reply to this chunk has.
 
-    ``spans`` are the parent's own. In the header a span is its two numbers and its key in
-    hex, and at most one reject names one field. In the rows a value and its key are copies
-    of chunk bytes, and every other column costs a fixed width, except that a missing field
-    adds its name.
+    ``spans`` are the parent's own, so their message is known exactly, and there is at most
+    one fixed-width reject per span. In the rows a value and its key are copies of chunk
+    bytes, and every other column costs a fixed width, except that a missing field adds its
+    name.
     """
-    longest = max(len(field.name) for field in contract.fields)
-    header = 256 + sum(160 + longest + 2 * len(span.native_key) for span in spans)
     row = 64 + sum(32 + len(field.name) for field in contract.fields)
     rows = 64 * 1024 + 1024 * len(contract.fields) + 2 * chunk_length + len(spans) * row
-    return header, header + rows
+    lengths = 3 * 4  # one length prefix per message
+    return lengths + len(encode_spans(spans)) + len(spans) * REJECT_BYTES + rows
 
 
 class ProcessRecordCore:
@@ -91,11 +89,11 @@ class ProcessRecordCore:
         # Framed here first: it bounds the reply, and it is what the reply is held to.
         found = split_records(chunk, len(contract.fields), contract.key_positions)
         spans = tuple(span for span, _ in found)
-        header_bytes, reply_bytes = _reply_bounds(len(chunk), spans, contract)
-        limit = min(reply_bytes, self._max_output_bytes)
+        limit = min(_reply_bound(len(chunk), spans, contract), self._max_output_bytes)
         output = self._exchange(encode_request(chunk, contract), limit, contract.object)
-        result = decode_reply(output, max_header_bytes=header_bytes, max_records=len(spans))
-        _check(result, chunk, spans, contract)
+        fields = [field.name for field in contract.fields]
+        result = decode_reply(output, spans=spans, fields=fields)
+        _check(result, contract)
         return result
 
     def commit(
@@ -188,15 +186,9 @@ def _reap(child: subprocess.Popen[bytes], threads: Sequence[threading.Thread]) -
     return reaped
 
 
-def _check(
-    result: DecodeResult, chunk: bytes, spans: tuple[RecordSpan, ...], contract: SourceContract
-) -> None:
-    """Refuse a reply that does not account for the chunk the parent sent."""
-    check_tiling(result.spans, len(chunk))
-    # Framing is cheap and simple, so the parent redoes it: the native key goes into the
-    # proof, and a child must not be able to merge, split or re-key records.
-    if result.spans != spans:
-        raise _refused()
+def _check(result: DecodeResult, contract: SourceContract) -> None:
+    """Refuse rows and rejects that do not account for the parent's spans, one for one."""
+    spans = result.spans
     rows = result.rows
     # Counted before anything turns a row into a Python object.
     if rows.num_rows + len(result.rejects) != len(spans):
@@ -208,14 +200,11 @@ def _check(
     except pa.ArrowException:
         raise _refused() from None
 
-    names = {field.name for field in contract.fields}
-    unclaimed = {span.offset: span for span in result.spans}
+    unclaimed = {span.offset: span for span in spans}
     for reject in result.rejects:
-        if not 0 <= reject.index < len(result.spans):
+        if reject.index >= len(spans):  # unsigned on the wire, so never below 0
             raise _refused()
-        if reject.field is not None and reject.field not in names:
-            raise _refused()
-        if unclaimed.pop(result.spans[reject.index].offset, None) is None:
+        if unclaimed.pop(spans[reject.index].offset, None) is None:
             raise _refused()
     claims = zip(
         rows.column("_lp_offset").to_pylist(),

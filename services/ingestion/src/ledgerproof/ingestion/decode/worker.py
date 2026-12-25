@@ -118,7 +118,8 @@ def run(
             contract, chunk = read_request(stdin)
         except (IngestError, ValueError):
             return EXIT_BAD_REQUEST
-        stdout.write(encode_reply(ReferenceRecordCore().decode(chunk, contract)))
+        result = ReferenceRecordCore().decode(chunk, contract)
+        stdout.write(encode_reply(result, [field.name for field in contract.fields]))
         stdout.flush()
     except MemoryError:  # pyarrow's own allocation failure is one too
         return EXIT_MEMORY

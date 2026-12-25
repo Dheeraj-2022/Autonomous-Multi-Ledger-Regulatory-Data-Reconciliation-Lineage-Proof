@@ -1,13 +1,21 @@
 """The record core's interface, and the messages between the parent and the decoder child.
 
-A message is a ``u32be`` length and that many bytes. A request is a canonical-JSON header and
-the chunk; a reply is a canonical-JSON header and the rows as an Arrow IPC stream. Each side
-reads the other's messages as untrusted input.
+A message is a ``u32be`` length and that many bytes. A request is two: a canonical-JSON header
+and the chunk. A reply is three, in this order:
+
+1. the spans, each ``u64 offset, u64 length, u32 key length`` and the native key;
+2. the rejects, each ``u32 span index, u8 code, u16 field``, all big-endian and fixed in width,
+   where code indexes ``REJECT_CODES`` and field is 1 more than the contract's, or 0 for none;
+3. the rows, as an Arrow IPC stream.
+
+Each side reads the other's messages as untrusted input. Nothing in a reply is parsed as text:
+the parent compares the spans with its own and reads the rejects at their fixed width.
 """
 
 from __future__ import annotations
 
 import io
+import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import BinaryIO, Final, Literal, Protocol
@@ -23,7 +31,20 @@ from ledgerproof.ingestion.errors import IngestError, ReasonCode
 PROTOCOL: Final = "lp/l01/decode/1"
 MAX_REQUEST_HEADER_BYTES: Final = 1024 * 1024
 _LENGTH: Final = 4
-_HEADER_LISTS: Final = 2  # spans and rejects
+_SPAN: Final = struct.Struct(">QQI")  # offset, length, key length
+_REJECT: Final = struct.Struct(">IBH")  # span index, code, field
+REJECT_BYTES: Final = _REJECT.size
+# The reasons a decoder may give for refusing a record. A reply can name no other.
+REJECT_CODES: Final = (
+    ReasonCode.FRAME_MALFORMED,
+    ReasonCode.COLUMN_COUNT_MISMATCH,
+    ReasonCode.NULL_NOT_ALLOWED,
+    ReasonCode.FIELD_MISSING,
+    ReasonCode.TEXT_NOT_UTF8,
+    ReasonCode.VALUE_UNPARSEABLE,
+    ReasonCode.AMOUNT_UNREPRESENTABLE,
+    ReasonCode.CURRENCY_MALFORMED,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,24 +85,6 @@ class _Header(BaseModel):
 class _Request(_Header):
     protocol: Literal["lp/l01/decode/1"]
     contract: dict[str, object]
-
-
-class _Span(_Header):
-    offset: int
-    length: int
-    native_key: str
-
-
-class _Reject(_Header):
-    index: int
-    code: str
-    field: str | None
-
-
-class _Reply(_Header):
-    status: Literal["ok"]
-    spans: list[_Span]
-    rejects: list[_Reject]
 
 
 def _unreadable() -> IngestError:
@@ -125,22 +128,27 @@ def read_request(stream: BinaryIO) -> tuple[SourceContract, bytes]:
     return contract, read_message(stream, MAX_CHUNK_BYTES)
 
 
-def encode_reply(result: DecodeResult) -> bytes:
-    header: dict[str, CanonicalValue] = {
-        "status": "ok",
-        "spans": [
-            {"offset": s.offset, "length": s.length, "native_key": s.native_key.hex()}
-            for s in result.spans
-        ],
-        "rejects": [
-            {"index": r.index, "code": r.code.value, "field": r.field} for r in result.rejects
-        ],
-    }
+def encode_spans(spans: Sequence[RecordSpan]) -> bytes:
+    """The one way to write a list of spans, in the child and in the parent."""
+    return b"".join(_SPAN.pack(s.offset, s.length, len(s.native_key)) + s.native_key for s in spans)
+
+
+def encode_reply(result: DecodeResult, fields: Sequence[str]) -> bytes:
+    """``fields`` are the contract's field names, in order."""
+    rejects = b"".join(
+        _REJECT.pack(
+            r.index,
+            REJECT_CODES.index(r.code),
+            0 if r.field is None else fields.index(r.field) + 1,
+        )
+        for r in result.rejects
+    )
     rows = pa.BufferOutputStream()
     with pa.ipc.new_stream(rows, result.rows.schema) as writer:
         writer.write_table(result.rows)
     out = io.BytesIO()
-    write_message(out, canonical_bytes(header))
+    write_message(out, encode_spans(result.spans))
+    write_message(out, rejects)
     write_message(out, rows.getvalue().to_pybytes())
     return out.getvalue()
 
@@ -179,54 +187,64 @@ def _read_rows(data: bytes) -> pa.Table:
     return pa.ipc.open_stream(pa.py_buffer(data)).read_all()
 
 
-def _claims_too_much(data: bytes | bytearray, start: int, end: int, records: int) -> bool:
-    """Whether the header in ``data[start:end]`` holds more than ``records`` allow.
+def _take_message(data: memoryview, at: int, max_bytes: int) -> tuple[memoryview, int]:
+    """The message at ``at``, not copied, and where the next one starts."""
+    start = at + _LENGTH
+    size = int.from_bytes(data[at:start], "big")
+    if start > len(data) or size > max_bytes or size > len(data) - start:
+        raise _unreadable()
+    return data[start : start + size], start + size
 
-    Counted in place, so nothing is built. An honest header has at most one span and one
-    reject per record, and no backslash. Every value the parser could build beyond the first
-    in its container needs a comma, and every container a bracket, so these counts bound it
-    whatever shape the header has.
+
+def _span_refusal(claimed: memoryview, chunk_length: int) -> ReasonCode:
+    """Why spans that are not the parent's own are refused: by name only.
+
+    The reply is refused either way. This walks the numbers, keeping nothing, to tell spans
+    that do not cover the chunk from spans that cover it differently.
     """
+    at = end = 0
+    while len(claimed) - at >= _SPAN.size:
+        offset, length, key_length = _SPAN.unpack_from(claimed, at)
+        if offset != end or length < 1:
+            return ReasonCode.SPANS_DO_NOT_TILE
+        end += length
+        at += _SPAN.size + key_length
+    if at != len(claimed) or end != chunk_length:
+        return ReasonCode.SPANS_DO_NOT_TILE
+    return ReasonCode.DECODER_PROTOCOL
 
-    def count(token: bytes) -> int:
-        return data.count(token, start, end)
 
-    return (
-        count(b"\\") > 0
-        or count(b"[") > _HEADER_LISTS
-        or count(b"{") > 1 + 2 * records
-        or count(b",") > 2 + 6 * records
-        or count(b'"offset"') > records
-        or count(b'"index"') > records
-    )
+def _rejects(data: memoryview, fields: Sequence[str]) -> tuple[Reject, ...]:
+    found = []
+    for index, code, field in _REJECT.iter_unpack(data):
+        if code >= len(REJECT_CODES) or field > len(fields):
+            raise _unreadable()
+        found.append(Reject(index, REJECT_CODES[code], fields[field - 1] if field else None))
+    return tuple(found)
 
 
 def decode_reply(
-    data: bytes | bytearray, *, max_header_bytes: int, max_records: int
+    data: bytes | bytearray, *, spans: tuple[RecordSpan, ...], fields: Sequence[str]
 ) -> DecodeResult:
-    """In the parent: parsed only. The caller still has to check every claim in it.
+    """In the parent. ``spans`` are the parent's own framing of the chunk it sent.
 
-    A parsed header costs many times its bytes. So one that is larger than an honest reply to
-    this chunk could be, or claims more spans or rejects than the chunk has records, is
-    refused before it is parsed.
+    The reply's spans must be those, byte for byte; they are compared and never turned into
+    objects, and the result carries the parent's. The rejects message may be no longer than
+    one reject per span, so it cannot make more objects than the chunk has records. The row
+    values and the rejects' indexes are still the child's claims: the caller checks them.
     """
-    header_end = _LENGTH + int.from_bytes(data[:_LENGTH], "big")
-    if header_end - _LENGTH > max_header_bytes or header_end > len(data):
+    view = memoryview(data)
+    expected = encode_spans(spans)
+    claimed, at = _take_message(view, 0, len(expected))
+    if claimed != expected:
+        raise IngestError(_span_refusal(claimed, sum(span.length for span in spans)))
+    rejected, at = _take_message(view, at, len(spans) * _REJECT.size)
+    row_bytes, at = _take_message(view, at, len(data))
+    if at != len(data) or len(rejected) % _REJECT.size:
         raise _unreadable()
-    if _claims_too_much(data, _LENGTH, header_end, max_records):
-        raise _unreadable()
-    stream = io.BytesIO(data)
-    header_bytes = read_message(stream, max_header_bytes)
-    row_bytes = read_message(stream, len(data))
-    if stream.read(1):
-        raise _unreadable()
+    rejects = _rejects(rejected, fields)
     try:
-        header = _Reply.model_validate_json(header_bytes)
-        spans = tuple(
-            RecordSpan(s.offset, s.length, bytes.fromhex(s.native_key)) for s in header.spans
-        )
-        rejects = tuple(Reject(r.index, ReasonCode(r.code), r.field) for r in header.rejects)
-        rows = _read_rows(row_bytes)
+        rows = _read_rows(bytes(row_bytes))
     except (ValueError, TypeError, KeyError, OSError, pa.ArrowException):
         raise _unreadable() from None
     return DecodeResult(rows, spans, rejects)
