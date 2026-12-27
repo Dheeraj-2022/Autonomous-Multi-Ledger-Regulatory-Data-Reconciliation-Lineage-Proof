@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import sys
 import threading
 import time
@@ -214,19 +215,18 @@ def test_a_cut_value_names_its_snapshot_server_and_keeper() -> None:
 
 
 def test_the_keeper_session_pins_the_text_settings() -> None:
-    names = ("client_encoding", "DateStyle", "IntervalStyle", "TimeZone")
+    expected = postgresql_keeper.TEXT_SETTINGS
     owner("ALTER ROLE CURRENT_USER IN DATABASE sim_bank SET DateStyle = 'SQL, DMY'")
     try:
         with session("sim_owner") as connection:
-            for statement in postgresql_keeper.SESSION:
-                connection.execute(statement)
+            postgresql_keeper.open_transaction(connection)
             shown = [
                 connection.execute("SELECT current_setting(%s)", (name,)).fetchone()
-                for name in names
+                for name in expected
             ]
     finally:
         owner("ALTER ROLE CURRENT_USER IN DATABASE sim_bank RESET DateStyle")
-    assert shown == [("UTF8",), ("ISO, YMD",), ("iso_8601",), ("UTC",)]
+    assert shown == [(value,) for value in expected.values()]
 
 
 def test_a_close_status_outside_the_known_ones_is_refused_without_its_text() -> None:
@@ -720,6 +720,28 @@ def test_a_keeper_that_never_answers_is_a_timeout(monkeypatch: pytest.MonkeyPatc
     silent = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
     monkeypatch.setattr(postgresql, "KEEPER_ARGV", silent)
     assert refused(source.acquire_cut).code is ReasonCode.SOURCE_TIMEOUT
+
+
+def _keeper_sessions() -> int:
+    with session("lpi_source_ro") as made:
+        row = made.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'lpi-keeper:%'"
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def test_a_keeper_whose_cut_cannot_be_read_is_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real keeper holds a real snapshot; only the accepted form of a cut is narrowed."""
+    source = connector()
+    before = _keeper_sessions()
+    monkeypatch.setattr(postgresql, "_CUT_VALUE", re.compile(r"(?!)"))
+    assert refused(source.acquire_cut).code is ReasonCode.SOURCE_SCHEMA_MISMATCH
+    # Far inside the keeper's lifetime: only ending it can bring the count back down.
+    deadline = time.monotonic() + 20
+    while _keeper_sessions() > before:
+        assert time.monotonic() < deadline
+        time.sleep(1)
 
 
 def test_errors_contain_no_row_values_or_password(caplog: pytest.LogCaptureFixture) -> None:

@@ -471,7 +471,12 @@ class PostgresConnector:
             value=cut_value(said.snapshot, said.system_identifier, holder),
             strength=CutStrength.SNAPSHOT,
         )
-        parse_cut(cut)  # a server that states its snapshot another way fails here, not later
+        try:
+            parse_cut(cut)  # a server that states its snapshot another way fails here
+        except IngestError:
+            keeper.kill()  # nobody could release it, and it holds vacuum back
+            _reap(keeper)
+            raise IngestError(ReasonCode.SOURCE_SCHEMA_MISMATCH) from None
         self._keepers[holder] = keeper
         return cut
 

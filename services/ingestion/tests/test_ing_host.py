@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import traceback
@@ -82,11 +83,22 @@ def test_every_method_crosses_the_process_boundary() -> None:
         assert code_of(lambda: remote.read_chunk(ROWS, cut, None, 1)) is ReasonCode.CUT_LOST
 
 
-def test_the_child_gets_an_empty_environment() -> None:
+# All a child may have. Windows needs SystemRoot to open a socket. Elsewhere the child is given
+# nothing, and CPython itself then sets LC_CTYPE (C locale coercion, PEP 538).
+CHILD_NAMES = {"SYSTEMROOT"} if sys.platform == "win32" else {"LC_CTYPE"}
+SENTINEL = "LPI_TEST_SECRET_PASSWORD"
+
+
+def test_the_child_gets_an_empty_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(SENTINEL, "hunter2")
     with client() as remote:
-        # Names only. Windows needs SystemRoot to open a socket; nothing else is passed.
-        names = set(filter(None, remote.health().server_version.split(",")))
-        assert {name.upper() for name in names} <= {"SYSTEMROOT"}
+        # Names only: the child never sends a value.
+        names = {n.upper() for n in remote.health().server_version.split(",") if n}
+    assert names == CHILD_NAMES
+    assert SENTINEL not in names
+    inherited = {name.upper() for name in os.environ} - CHILD_NAMES
+    assert SENTINEL in inherited
+    assert not names & inherited
 
 
 def test_driver_crash_is_contained() -> None:

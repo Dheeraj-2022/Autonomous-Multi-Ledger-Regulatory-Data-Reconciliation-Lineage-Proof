@@ -31,11 +31,7 @@ _CONNECT_TIMEOUT_S: Final = 10
 _PING_SECONDS: Final = 1
 _MAX_REQUEST_BYTES: Final = 64 * 1024
 # The server ends a keeper that stops pinging, so a frozen one cannot hold vacuum back.
-SESSION: Final[tuple[LiteralString, ...]] = (
-    "SET client_encoding = 'UTF8'",
-    "SET DateStyle = 'ISO, YMD'",
-    "SET IntervalStyle = 'iso_8601'",
-    "SET TimeZone = 'UTC'",
+_SESSION: Final[tuple[LiteralString, ...]] = (
     "SET statement_timeout = '30s'",
     "SET idle_in_transaction_session_timeout = '60s'",
     "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
@@ -67,6 +63,14 @@ def _say(writer: BinaryIO, answer: KeeperAnswer) -> None:
     writer.flush()
 
 
+def open_transaction(connection: psycopg.Connection) -> None:
+    """Pin the text settings and the time limits, then start the transaction that is exported."""
+    for name, value in TEXT_SETTINGS.items():
+        connection.execute("SELECT set_config(%s, %s, false)", (name, value))
+    for statement in _SESSION:
+        connection.execute(statement)
+
+
 def run(reader: BinaryIO, writer: BinaryIO) -> None:
     try:
         request = KeeperRequest.model_validate_json(reader.readline(_MAX_REQUEST_BYTES))
@@ -81,8 +85,7 @@ def run(reader: BinaryIO, writer: BinaryIO) -> None:
             autocommit=True,
             application_name=APPLICATION_NAME + request.holder,
         ) as connection:
-            for statement in SESSION:
-                connection.execute(statement)
+            open_transaction(connection)
             row = connection.execute(_CUT).fetchone()
             assert row is not None  # noqa: S101 -- one server, one control file
             _say(writer, KeeperAnswer(snapshot=row[0], system_identifier=row[1]))
