@@ -285,6 +285,14 @@ def test_the_l01_compose_file_holds_the_roles_one_shot_and_passes_the_policy() -
     assert roles["image"] == base["services"]["postgres"]["image"]
 
 
+def test_the_source_database_one_shot_uses_the_pinned_postgres_image() -> None:
+    compose = check_compose.load_compose(ROOT / "infra/compose/docker-compose.l01.yml")
+    init = compose["services"]["sim-bank-init"]
+    base = check_compose.load_compose(ROOT / check_compose.COMPOSE_FILE)
+    assert check_compose.is_oneshot(init)
+    assert init["image"] == base["services"]["postgres"]["image"]
+
+
 def test_the_l01_bucket_one_shot_uses_the_pinned_minio_image() -> None:
     compose = check_compose.load_compose(ROOT / "infra/compose/docker-compose.l01.yml")
     init = compose["services"]["minio-l01-init"]

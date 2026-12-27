@@ -1,4 +1,4 @@
-"""Connection settings for the L01 databases and object store, from the local stack's ``.env``.
+"""Connection settings for the L01 databases, simulated source and object store (local ``.env``).
 
 A secret is a ``SecretStr``: its repr hides the password, so it cannot leak through a log
 line or a traceback. Production supplies its own DSN; only the local stack and the tests use
@@ -20,10 +20,13 @@ from ledgerproof.ingestion.errors import IngestError, ReasonCode
 ENV_FILE: Final = Path("infra/compose/.env")
 DATABASE: Final = "ledgerproof_l01"
 TEST_DATABASE: Final = "ledgerproof_l01_test"
+SIM_DATABASE: Final = "sim_bank"  # the simulated source
 CONNECT_TIMEOUT_S: Final = 10
 _PASSWORD_KEYS: Final = {
     "ingest_owner": "INGEST_OWNER_PASSWORD",
     "ingest_app": "INGEST_APP_PASSWORD",
+    "sim_owner": "SIM_OWNER_PASSWORD",
+    "lpi_source_ro": "LPI_SOURCE_RO_PASSWORD",
 }
 _PORT_KEY: Final = "LP_POSTGRES_PORT"
 _DEFAULT_PORT: Final = "55432"  # as in docker-compose.yml

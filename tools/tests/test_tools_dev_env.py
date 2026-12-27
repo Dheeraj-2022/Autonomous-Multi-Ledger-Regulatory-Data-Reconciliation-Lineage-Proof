@@ -123,6 +123,25 @@ def test_init_adds_the_ingest_passwords_and_keeps_every_old_line(tmp_path: Path)
     assert len(new) == len(old) + len(added)
 
 
+def test_init_adds_the_source_passwords_and_keeps_every_old_line(tmp_path: Path) -> None:
+    path = tmp_path / ".env"
+    dev_env.init(path)
+    added = ("SIM_OWNER_PASSWORD", "LPI_SOURCE_RO_PASSWORD")
+    assert set(added) <= set(dev_env.PASSWORD_LIKE)
+    old = [
+        line
+        for line in path.read_bytes().splitlines(keepends=True)
+        if not line.startswith(tuple(f"{name}=".encode() for name in added))
+    ]
+    path.write_bytes(b"".join(old))
+
+    result = dev_env.init(path)
+
+    new = path.read_bytes().splitlines(keepends=True)
+    assert set(result.created) == set(added)
+    assert [line for line in old if line not in new] == []
+
+
 def test_init_generates_the_object_store_secret_and_the_dev_kms_seed(tmp_path: Path) -> None:
     path = tmp_path / ".env"
     dev_env.init(path)

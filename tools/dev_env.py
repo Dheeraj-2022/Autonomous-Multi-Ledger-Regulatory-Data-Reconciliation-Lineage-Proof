@@ -32,6 +32,8 @@ PASSWORD_LIKE: Final = (
     "LANGFUSE_INIT_USER_PASSWORD",
     "INGEST_OWNER_PASSWORD",
     "INGEST_APP_PASSWORD",
+    "SIM_OWNER_PASSWORD",
+    "LPI_SOURCE_RO_PASSWORD",
 )
 
 _GENERATORS: Final[dict[str, Callable[[], str]]] = {

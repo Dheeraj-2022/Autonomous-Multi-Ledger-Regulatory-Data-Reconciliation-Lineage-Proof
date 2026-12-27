@@ -8,6 +8,8 @@ dependencies = [
     "jsonschema>=4.26.0",
     "ledgerproof-core",
     "pillow==13.0.0",
+    # the bank simulator loads its ledger into the simulated source database
+    "psycopg[binary]==3.3.10",
     "pyarrow==26.0.1",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",

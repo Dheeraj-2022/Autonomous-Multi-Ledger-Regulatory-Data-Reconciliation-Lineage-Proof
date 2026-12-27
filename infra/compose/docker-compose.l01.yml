@@ -1,6 +1,6 @@
 # Layer 01 additions to the local stack. Always used together with the base file:
 #   docker compose -f docker-compose.yml -f docker-compose.l01.yml ...
-# The rules of the base file apply here too (tools/check_compose.py). Tasks 6 and 8 add services.
+# The rules of the base file apply here too (tools/check_compose.py).
 name: ledgerproof
 
 services:
@@ -25,6 +25,27 @@ services:
     volumes:
       - ./postgres/ingest:/ingest:ro
     entrypoint: ["psql", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-f", "/ingest/roles.sql"]
+
+  # The simulated source database and its two roles, apart from every other database.
+  sim-bank-init:
+    restart: "no"
+    labels:
+      ledgerproof.oneshot: "true"
+    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: postgres
+      PGCONNECT_TIMEOUT: "10"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      SIM_OWNER_PASSWORD: ${SIM_OWNER_PASSWORD:?run make up-L01}
+      LPI_SOURCE_RO_PASSWORD: ${LPI_SOURCE_RO_PASSWORD:?run make up-L01}
+    volumes:
+      - ./postgres/ingest:/ingest:ro
+    entrypoint: ["psql", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-f", "/ingest/sim_bank.sql"]
 
   # Layer 01 buckets (Object Lock) and the application's user, which is granted neither delete
   # nor governance bypass. KNOWN GAP: this MinIO lets it lift a governance lock anyway (see
