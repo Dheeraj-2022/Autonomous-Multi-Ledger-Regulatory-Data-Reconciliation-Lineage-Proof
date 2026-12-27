@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import shutil
 import string
@@ -37,11 +38,15 @@ def test_docker_argv_is_pinned_offline_readonly_and_history_only() -> None:
 def test_config_extends_the_default_rules_without_blanket_allowlists() -> None:
     config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
     assert config["extend"] == {"useDefault": True}
+    assert "allowlist" not in config  # the singular form would escape the check below
     for allowlist in config.get("allowlists", []):
-        # Path allowlists must name specific files, never directories or wildcards.
-        for path in allowlist.get("paths", []):
-            assert "*" not in path
-            assert not path.endswith("/")
+        # Every allowlist names specific files: each path is one anchored, literal, existing file.
+        assert allowlist["paths"]
+        assert allowlist["condition"] == "AND"  # otherwise a regex alone applies to every file
+        for path in allowlist["paths"]:
+            name = path.removeprefix("^").removesuffix("$").replace("\\.", ".")
+            assert path == f"^{re.escape(name)}$"
+            assert (ROOT / name).is_file()
 
 
 def test_main_refuses_a_root_without_git_history(

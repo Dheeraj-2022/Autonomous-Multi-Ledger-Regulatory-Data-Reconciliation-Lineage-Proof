@@ -5,3 +5,27 @@ title = "ledgerproof"
 
 [extend]
 useDefault = true
+
+# Layer 01 proof test vectors (RFC 9162, ADR-0009): deterministic, public hashes and byte
+# patterns derived from fixed test inputs. They contain no secret material.
+
+[[allowlists]]
+description = "L01 leaf_v1 proof vectors"
+targetRules = ["generic-api-key"]
+condition = "AND"  # this file and this exact value, nothing else
+paths = ['''^services/ingestion/tests/vectors/leaf_v1\.json$''']
+regexes = [
+  '''^2836a205401d95fb90a1b511670149b2b8dca6426563ba1ef5c7087669807f08$''',
+  '''^f2bced933cb251ea566a641e7f6bbad311b560ce85be68c530d3583af0ecc72e$''',
+  '''^8f4e25bf0bfb04039cd46684343b8bb66a6df593c3ac71baa887b0285021a09c$''',
+  '''^000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff$''',
+]
+
+[[allowlists]]
+description = "L01 hand-typed leaf vector"
+targetRules = ["generic-api-key"]
+condition = "AND"  # this file and this exact value, nothing else
+paths = ['''^services/ingestion/tests/test_ing_commit\.py$''']
+regexes = [
+  '''^34bf260821c7e6be24a7ca21b92ff2d6e211a2e2500dd01d6f2a923bf9493804$''',
+]
