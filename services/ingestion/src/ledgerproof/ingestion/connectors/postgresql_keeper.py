@@ -10,29 +10,38 @@ from __future__ import annotations
 
 import sys
 import time
-from typing import BinaryIO, Final
+from typing import BinaryIO, Final, LiteralString
 
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from ledgerproof.ingestion.errors import ReasonCode
 
-APPLICATION_NAME: Final = "lpi-keeper"
+APPLICATION_NAME: Final = "lpi-keeper:"  # followed by the keeper's holder id
+HOLDER_PATTERN: Final = "[0-9a-f]{32}"
+# Every session of this connector states values as the same text.
+TEXT_SETTINGS: Final = {
+    "client_encoding": "UTF8",
+    "DateStyle": "ISO, YMD",
+    "IntervalStyle": "iso_8601",
+    "TimeZone": "UTC",
+}
 MAX_LIFETIME_S: Final = 24 * 60 * 60
 _CONNECT_TIMEOUT_S: Final = 10
 _PING_SECONDS: Final = 1
 _MAX_REQUEST_BYTES: Final = 64 * 1024
 # The server ends a keeper that stops pinging, so a frozen one cannot hold vacuum back.
-_SESSION: Final = (
+SESSION: Final[tuple[LiteralString, ...]] = (
+    "SET client_encoding = 'UTF8'",
+    "SET DateStyle = 'ISO, YMD'",
+    "SET IntervalStyle = 'iso_8601'",
+    "SET TimeZone = 'UTC'",
     "SET statement_timeout = '30s'",
     "SET idle_in_transaction_session_timeout = '60s'",
     "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
 )
-# Names this session, so that a later keeper with the same snapshot id is not taken for it.
-_HOLDER: Final = (
-    "SELECT pg_export_snapshot(), pid::text || ':' || extract(epoch FROM backend_start)::text"
-    " FROM pg_stat_activity WHERE pid = pg_backend_pid()"
-)
+# pg_control_system() is executable by PUBLIC: the read-only role needs no grant for it.
+_CUT: Final = "SELECT pg_export_snapshot(), system_identifier::text FROM pg_control_system()"
 
 
 class KeeperRequest(BaseModel):
@@ -40,6 +49,7 @@ class KeeperRequest(BaseModel):
 
     dsn: SecretStr
     lifetime_s: int = Field(ge=1, le=MAX_LIFETIME_S)
+    holder: str = Field(pattern=f"^{HOLDER_PATTERN}$")
 
 
 class KeeperAnswer(BaseModel):
@@ -48,7 +58,7 @@ class KeeperAnswer(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     snapshot: str | None = None
-    holder: str | None = None
+    system_identifier: str | None = None
     error: ReasonCode | None = None
 
 
@@ -69,13 +79,13 @@ def run(reader: BinaryIO, writer: BinaryIO) -> None:
             request.dsn.get_secret_value(),
             connect_timeout=_CONNECT_TIMEOUT_S,
             autocommit=True,
-            application_name=APPLICATION_NAME,
+            application_name=APPLICATION_NAME + request.holder,
         ) as connection:
-            for statement in _SESSION:
+            for statement in SESSION:
                 connection.execute(statement)
-            row = connection.execute(_HOLDER).fetchone()
-            assert row is not None  # noqa: S101 -- our own session is always listed
-            _say(writer, KeeperAnswer(snapshot=row[0], holder=row[1]))
+            row = connection.execute(_CUT).fetchone()
+            assert row is not None  # noqa: S101 -- one server, one control file
+            _say(writer, KeeperAnswer(snapshot=row[0], system_identifier=row[1]))
             held = True
             deadline = time.monotonic() + request.lifetime_s
             while time.monotonic() < deadline:

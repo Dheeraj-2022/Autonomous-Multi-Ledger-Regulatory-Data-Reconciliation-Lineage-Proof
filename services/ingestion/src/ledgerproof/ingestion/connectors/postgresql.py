@@ -1,10 +1,17 @@
 """The read-only PostgreSQL connector. TESTED: EMULATOR (the simulated ledger, not a bank's).
 
 * Every column is fetched as the server's own text bytes: the driver converts nothing.
-* A cut is an exported snapshot, held open by ``postgresql_keeper``.
+* A cut is an exported snapshot, held open by ``postgresql_keeper``. Its value is
+  ``<snapshot id>@<system identifier>:<holder>``. A snapshot id alone recurs after a server
+  restart, so the value adds the server's ``pg_control_system().system_identifier`` and the
+  holder, a UUIDv7 made for that one keeper. Only the snapshot id goes to the server.
 * Paging is by native key. A null or repeated key would make paging skip rows, so it is
   refused before the first chunk.
-* It never writes, and refuses a credential that could.
+* It never writes, and refuses a credential that could. LIMITS of that check: it looks at
+  the connected database only, so it does not see what the role may do in other databases of
+  the server (PUBLIC grants CONNECT and TEMPORARY there by default), and it does not inspect
+  ``SECURITY DEFINER`` functions. A source must revoke the large object functions that write
+  from PUBLIC, or its credential is refused.
 """
 
 from __future__ import annotations
@@ -16,18 +23,22 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Final, LiteralString
+from typing import Final, LiteralString, NamedTuple
 
 import psycopg
 from psycopg import sql
 from psycopg.adapt import Buffer, Loader
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from ledgerproof.core.clock import SystemClock
+from ledgerproof.core.uuid7 import UUIDv7Generator
 from ledgerproof.ingestion.connector import base
 from ledgerproof.ingestion.connector.client import child_environment
 from ledgerproof.ingestion.connectors.postgresql_keeper import (
     APPLICATION_NAME,
+    HOLDER_PATTERN,
     MAX_LIFETIME_S,
+    TEXT_SETTINGS,
     KeeperAnswer,
 )
 from ledgerproof.ingestion.contract.model import SourceContract
@@ -46,9 +57,12 @@ KEEPER_ARGV: Sequence[str] = (
 )
 _CUT_KIND: Final = "pg_snapshot"
 _REAP_SECONDS: Final = 10
+_MAX_ANSWER_BYTES: Final = 64 * 1024
 _FETCH_ROWS: Final = 500
-_SNAPSHOT_ID: Final = re.compile(r"[0-9A-F]+-[0-9A-F]+-[0-9]+")
-_HOLDER: Final = re.compile(r"([0-9]{1,10}):([0-9]+\.[0-9]+)")
+_CUT_VALUE: Final = re.compile(
+    rf"([0-9A-F]{{8}}-[0-9A-F]{{8}}-[1-9][0-9]*)@([1-9][0-9]{{0,19}}):({HOLDER_PATTERN})"
+)
+_new_holder: Final = UUIDv7Generator(SystemClock()).new
 _INTEGER: Final = re.compile(r"-?[0-9]{1,20}")
 # Key types whose order this side can check: integers by value, the rest by their bytes.
 _INTEGER_TYPES: Final = frozenset({20, 21, 23})  # int8, int2, int4
@@ -66,6 +80,8 @@ _CHECKS: Final = (
     "PREDEFINED_ROLE",
     *_TABLE_PRIVILEGES,
     "SEQUENCE_UPDATE",
+    "SEQUENCE_USAGE",
+    "LARGE_OBJECT_WRITE",
     "OWNERSHIP",
     "SCHEMA_CREATE",
     "DATABASE_CREATE",
@@ -103,6 +119,16 @@ SELECT found, object FROM (
     WHERE CASE WHEN r.relkind = 'S'
         THEN has_sequence_privilege(role.oid, r.oid, 'UPDATE') ELSE false END
     UNION ALL
+    SELECT 20.5, 'SEQUENCE_USAGE', r.relname FROM role, relation r
+    WHERE CASE WHEN r.relkind = 'S'
+        THEN has_sequence_privilege(role.oid, r.oid, 'USAGE') ELSE false END
+    UNION ALL
+    SELECT 24, 'LARGE_OBJECT_WRITE', p.proname FROM role, pg_proc p
+    WHERE p.pronamespace = 'pg_catalog'::regnamespace
+        AND p.proname IN ('lo_create', 'lo_creat', 'lo_from_bytea', 'lo_import', 'lo_put',
+            'lo_truncate', 'lo_truncate64', 'lo_unlink', 'lowrite')
+        AND has_function_privilege(role.oid, p.oid, 'EXECUTE')
+    UNION ALL
     SELECT 21, 'OWNERSHIP', r.relname FROM role, relation r WHERE r.relowner = role.oid
     UNION ALL
     SELECT 22, 'SCHEMA_CREATE', n.nspname FROM role, pg_namespace n
@@ -122,10 +148,40 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum
 """
+# The session that holds one cut, on the server that cut names.
 _KEEPER_SESSION: Final[LiteralString] = (
-    "FROM pg_stat_activity WHERE pid = %s AND extract(epoch FROM backend_start)::text = %s"
-    " AND application_name = %s"
+    "FROM pg_control_system() AS server, pg_stat_activity AS keeper"
+    " WHERE server.system_identifier::text = %s AND keeper.application_name = %s"
+    " AND keeper.usename = current_user"
 )
+
+
+class CutValue(NamedTuple):
+    snapshot: str
+    system_identifier: str
+    holder: str
+
+
+def cut_value(snapshot: str, system_identifier: str, holder: str) -> str:
+    return f"{snapshot}@{system_identifier}:{holder}"
+
+
+def parse_cut(cut: base.Cut) -> CutValue:
+    """The three parts of a cut's value. Anything else is ``SOURCE_REQUEST_INVALID``."""
+    match = _CUT_VALUE.fullmatch(cut.value) if cut.kind == _CUT_KIND else None
+    if match is None:
+        raise IngestError(ReasonCode.SOURCE_REQUEST_INVALID)
+    return CutValue(match[1], match[2], match[3])
+
+
+def frame_columns(row: Sequence[object]) -> tuple[bytes | None, ...]:
+    """A row of the text cursor. Any other type would reach the frame as a wrong NULL."""
+    columns: list[bytes | None] = []
+    for value in row:
+        if value is not None and not isinstance(value, bytes):
+            raise IngestError(ReasonCode.SOURCE_FAILED)
+        columns.append(value)
+    return tuple(columns)
 
 
 class PostgresConfig(BaseModel):
@@ -173,10 +229,7 @@ def text_cursor(
 def pin_session(connection: psycopg.Connection, config: PostgresConfig) -> None:
     """Fix every setting that changes the text of a value, and every time limit."""
     settings = {
-        "client_encoding": "UTF8",
-        "DateStyle": "ISO, YMD",
-        "IntervalStyle": "iso_8601",
-        "TimeZone": "UTC",
+        **TEXT_SETTINGS,
         "bytea_output": "hex",
         "extra_float_digits": "1",
         "search_path": "",
@@ -282,7 +335,7 @@ class PostgresConnector:
         self.reader_pid: int | None = None  # the backends of the last read and the last
         self.totals_pid: int | None = None  # totals: they are never the same session
         self._contracts = {ObjectName(c.object): c for c in config.objects}
-        self._keys_checked: set[tuple[str, str, ObjectName]] = set()
+        self._keys_checked: set[tuple[str, ObjectName]] = set()
         self._keepers: dict[str, subprocess.Popen[bytes]] = {}
 
     # ---------------------------------------------------------------- sessions
@@ -307,17 +360,15 @@ class PostgresConnector:
     @contextmanager
     def _at(self, cut: base.Cut) -> Iterator[psycopg.Connection]:
         """A new session reading at ``cut``, or ``CUT_LOST``."""
+        parsed = parse_cut(cut)
         lost = IngestError(ReasonCode.CUT_LOST)
-        holder = _HOLDER.fullmatch(cut.holder)
-        if cut.kind != _CUT_KIND or not _SNAPSHOT_ID.fullmatch(cut.value) or holder is None:
-            raise lost
         with self._session() as connection:
             connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
             connection.read_only = True
             with connection.transaction():
                 try:
                     connection.execute(
-                        sql.SQL("SET TRANSACTION SNAPSHOT {}").format(sql.Literal(cut.value))
+                        sql.SQL("SET TRANSACTION SNAPSHOT {}").format(sql.Literal(parsed.snapshot))
                     )
                 except psycopg.Error as error:
                     if error.sqlstate in _NO_SNAPSHOT:
@@ -325,8 +376,8 @@ class PostgresConnector:
                     raise
                 # After the import: if this keeper is alive now, the snapshot was its own.
                 alive = connection.execute(
-                    "SELECT 1 " + _KEEPER_SESSION + " AND xact_start IS NOT NULL",
-                    (int(holder[1]), holder[2], APPLICATION_NAME),
+                    "SELECT 1 " + _KEEPER_SESSION + " AND keeper.xact_start IS NOT NULL",
+                    (parsed.system_identifier, APPLICATION_NAME + parsed.holder),
                 ).fetchone()
                 if alive is None:
                     raise lost
@@ -384,9 +435,11 @@ class PostgresConnector:
     def acquire_cut(self) -> base.Cut:
         """Start a keeper. A credential that could write gets no cut."""
         self.check_read_only()
+        holder = _new_holder().hex
         request = {
             "dsn": self.config.dsn.get_secret_value(),
             "lifetime_s": self.config.keeper_lifetime_s,
+            "holder": holder,
         }
         try:
             keeper = subprocess.Popen(  # noqa: S603 -- our own interpreter, no shell
@@ -403,24 +456,27 @@ class PostgresConnector:
         except OSError:
             raise IngestError(ReasonCode.SOURCE_FAILED) from None
         answer = self._first_line(keeper, json.dumps(request).encode() + b"\n")
+        if answer is None:
+            _reap(keeper)
+            raise IngestError(ReasonCode.SOURCE_TIMEOUT)
         try:
             said = KeeperAnswer.model_validate_json(answer)
         except ValidationError:
             said = KeeperAnswer()
-        if said.snapshot is None or said.holder is None:
+        if said.snapshot is None or said.system_identifier is None:
             _reap(keeper)
             raise IngestError(said.error or ReasonCode.SOURCE_FAILED)
         cut = base.Cut(
             kind=_CUT_KIND,
-            value=said.snapshot,
+            value=cut_value(said.snapshot, said.system_identifier, holder),
             strength=CutStrength.SNAPSHOT,
-            holder=said.holder,
         )
-        self._keepers[cut.holder] = keeper
+        parse_cut(cut)  # a server that states its snapshot another way fails here, not later
+        self._keepers[holder] = keeper
         return cut
 
-    def _first_line(self, keeper: subprocess.Popen[bytes], request: bytes) -> bytes:
-        """Send the request and take the keeper's one answer, within a deadline."""
+    def _first_line(self, keeper: subprocess.Popen[bytes], request: bytes) -> bytes | None:
+        """The keeper's one answer to the request, or ``None`` if the deadline passed."""
         stdin, stdout = keeper.stdin, keeper.stdout
         assert stdin is not None  # noqa: S101 -- PIPE was asked for
         assert stdout is not None  # noqa: S101
@@ -430,18 +486,21 @@ class PostgresConnector:
             try:
                 with stdin:
                     stdin.write(request)
-                lines.append(stdout.readline())
+                lines.append(stdout.readline(_MAX_ANSWER_BYTES))
             except OSError:  # the keeper has gone
                 pass
 
         talker = threading.Thread(target=talk, daemon=True)
         talker.start()
         talker.join(self.config.connect_timeout_s + self.config.statement_timeout_s)
-        if talker.is_alive():
+        late = talker.is_alive()
+        if late:
             keeper.kill()
             talker.join(_REAP_SECONDS)
         if not talker.is_alive():  # close() would wait for a read still in progress
             stdout.close()
+        if late:
+            return None
         return lines[0] if lines else b""
 
     def read_chunk(
@@ -472,7 +531,7 @@ class PostgresConnector:
 
     def _check_keys(self, connection: psycopg.Connection, source: _Object, cut: base.Cut) -> None:
         """Once per cut and object: no key column is null and no key repeats."""
-        checked = (cut.value, cut.holder, source.name)
+        checked = (cut.value, source.name)
         if checked in self._keys_checked:
             return
         nulls = sql.SQL(" OR ").join(
@@ -556,19 +615,21 @@ class PostgresConnector:
             return base.CloseStatus(status="UNKNOWN", close_epoch=0)
         if len(rows) != 1:
             raise IngestError(ReasonCode.SOURCE_SCHEMA_MISMATCH)
-        return base.CloseStatus(status=rows[0][0], close_epoch=rows[0][1])
+        try:
+            return base.CloseStatus(status=rows[0][0], close_epoch=rows[0][1])
+        except ValidationError:  # its text quotes the source's value
+            raise IngestError(ReasonCode.SOURCE_SCHEMA_MISMATCH) from None
 
     def release_cut(self, cut: base.Cut) -> None:
         """End the keeper's session, from whichever process. A cut already gone is fine."""
-        holder = _HOLDER.fullmatch(cut.holder)
-        if holder is not None:
-            with self._session() as connection:
-                # Waits for the backend to end, so the cut is gone when this returns.
-                connection.execute(
-                    "SELECT pg_terminate_backend(pid, 10000) " + _KEEPER_SESSION,
-                    (int(holder[1]), holder[2], APPLICATION_NAME),
-                )
-        keeper = self._keepers.pop(cut.holder, None)
+        parsed = parse_cut(cut)
+        with self._session() as connection:
+            # Waits for the backend to end, so the cut is gone when this returns.
+            connection.execute(
+                "SELECT pg_terminate_backend(keeper.pid, 10000) " + _KEEPER_SESSION,
+                (parsed.system_identifier, APPLICATION_NAME + parsed.holder),
+            )
+        keeper = self._keepers.pop(parsed.holder, None)
         if keeper is not None:
             _reap(keeper)
 
@@ -578,7 +639,10 @@ def _reap(keeper: subprocess.Popen[bytes]) -> None:
         keeper.wait(_REAP_SECONDS)
     except subprocess.TimeoutExpired:
         keeper.kill()
-        keeper.wait(_REAP_SECONDS)
+        try:
+            keeper.wait(_REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise IngestError(ReasonCode.SOURCE_TIMEOUT) from None
 
 
 def _frame_rows(
@@ -592,7 +656,7 @@ def _frame_rows(
     positions = source.contract.key_positions
     while rows := cursor.fetchmany(_FETCH_ROWS):
         for row in rows:
-            columns = tuple(v if isinstance(v, bytes) else None for v in row)
+            columns = frame_columns(row)
             record = encode_frame(columns)
             if records and size + len(record) > CHUNK_BUDGET_BYTES:
                 return records, keys, ordered

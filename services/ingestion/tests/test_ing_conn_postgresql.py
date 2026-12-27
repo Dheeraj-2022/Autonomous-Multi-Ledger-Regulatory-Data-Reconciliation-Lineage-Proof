@@ -160,6 +160,132 @@ def contract_of(name: str) -> SourceContract:
 BIG = "12345678901234567890123456789012345678"
 
 
+@contextmanager
+def superuser() -> Iterator[psycopg.Connection]:
+    """The stack's superuser, on the simulator's database only: to grant on a catalog function."""
+    pairs = (line.partition("=") for line in ENV_FILE.read_text(encoding="utf-8").splitlines())
+    password = {name: value for name, _, value in pairs}["POSTGRES_PASSWORD"]
+    made = make_conninfo(dsn("sim_owner").get_secret_value(), user="postgres", password=password)
+    try:
+        connection = psycopg.connect(made, connect_timeout=10, autocommit=True)
+    except psycopg.Error as error:
+        raise ConnectionError(f"cannot connect as postgres: {error.sqlstate}") from None
+    with connection:
+        yield connection
+
+
+# Keys whose byte order is not their order under a language collation.
+MIXED_KEYS = ("a", "B", "-z", "\u00e9", "A", "b", "_a", "a-b", "ab", "Z", "e", "f", "1", "!x")
+
+
+def test_text_keys_are_ordered_and_paged_by_their_bytes() -> None:
+    name = ObjectName("t_keys")
+    with table(name, "numeric", [(key, 1, "INR", 1) for key in MIXED_KEYS]):
+        with session("sim_owner") as made:
+            by_default = made.execute("SELECT entry_id FROM t_keys ORDER BY entry_id").fetchall()
+        expected = sorted(key.encode() for key in MIXED_KEYS)
+        # Otherwise this test could not tell the two collations apart.
+        assert [row[0].encode() for row in by_default] != expected
+        source = connector((contract_of(name),))
+        with cut_of(source) as cut:
+            data, keys = read_all(source, cut, name, limit=2)
+            frames = list(iter_frames(data))
+            assert [frame.columns[0] for frame in frames] == expected
+            for position, key in enumerate(keys):
+                _, rest = read_all(source, cut, name, limit=3, after=key)
+                assert rest == keys[position + 1 :]
+
+
+def test_a_cut_value_names_its_snapshot_server_and_keeper() -> None:
+    fill(lines=8)
+    source = connector()
+    with cut_of(source) as first, cut_of(source) as second:
+        with session("lpi_source_ro") as made:
+            row = made.execute("SELECT system_identifier::text FROM pg_control_system()").fetchone()
+        parsed = [postgresql.parse_cut(first), postgresql.parse_cut(second)]
+        assert row is not None
+        assert {p.system_identifier for p in parsed} == {row[0]}
+        assert parsed[0].holder != parsed[1].holder
+        elsewhere = first.model_copy(
+            update={"value": postgresql.cut_value(parsed[0].snapshot, "1", parsed[0].holder)}
+        )
+        error = refused(partial(source.read_chunk, LINES, elsewhere, None, 1))
+        assert error.code is ReasonCode.CUT_LOST
+
+
+def test_the_keeper_session_pins_the_text_settings() -> None:
+    names = ("client_encoding", "DateStyle", "IntervalStyle", "TimeZone")
+    owner("ALTER ROLE CURRENT_USER IN DATABASE sim_bank SET DateStyle = 'SQL, DMY'")
+    try:
+        with session("sim_owner") as connection:
+            for statement in postgresql_keeper.SESSION:
+                connection.execute(statement)
+            shown = [
+                connection.execute("SELECT current_setting(%s)", (name,)).fetchone()
+                for name in names
+            ]
+    finally:
+        owner("ALTER ROLE CURRENT_USER IN DATABASE sim_bank RESET DateStyle")
+    assert shown == [("UTF8",), ("ISO, YMD",), ("iso_8601",), ("UTC",)]
+
+
+def test_a_close_status_outside_the_known_ones_is_refused_without_its_text() -> None:
+    fill(lines=8)
+    owner("UPDATE period_status SET status = 'PAYEE-4471'")
+    with session("sim_owner") as made:
+        row = made.execute("SELECT legal_entity, ledger, period FROM period_status").fetchone()
+    assert row is not None
+    scope = base.CloseScope(legal_entity=row[0], ledger=row[1], period=row[2])
+    error = refused(partial(connector().close_status, scope))
+    assert error.code is ReasonCode.SOURCE_SCHEMA_MISMATCH
+    leaked = "PAYEE-4471" in "".join(traceback.format_exception(error))
+    assert not leaked
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT lo_create(0)",
+        "SELECT lo_creat(-1)",
+        "SELECT lo_from_bytea(0, '\\x00')",
+        "SELECT lo_put(1, 0, '\\x00')",
+    ],
+)
+def test_the_source_refuses_large_object_writes(statement: str) -> None:
+    with session("lpi_source_ro") as connection:
+        connection.execute("SET default_transaction_read_only = off")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute(statement)
+
+
+def test_startup_rejects_a_large_object_function_grant() -> None:
+    source = connector()
+    with superuser() as granting:
+        granting.execute("GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO lpi_source_ro")
+        try:
+            error = refused(source.check_read_only)
+            assert error.code is ReasonCode.CREDENTIAL_CAN_WRITE
+            assert error.ids == {"check": "LARGE_OBJECT_WRITE", "object": "lo_create"}
+        finally:
+            granting.execute(
+                "REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM lpi_source_ro"
+            )
+    source.check_read_only()
+
+
+@pytest.mark.parametrize("privilege", ["USAGE", "UPDATE"])
+def test_startup_rejects_a_sequence_grant(privilege: str) -> None:
+    source = connector()
+    owner("DROP SEQUENCE IF EXISTS t_seq")
+    owner("CREATE SEQUENCE t_seq")
+    try:
+        owner(f"GRANT {privilege} ON SEQUENCE t_seq TO lpi_source_ro")
+        error = refused(source.check_read_only)
+        assert error.ids == {"check": f"SEQUENCE_{privilege}", "object": "t_seq"}
+    finally:
+        owner("DROP SEQUENCE t_seq")
+
+
 @pytest.mark.parametrize(
     ("amount_type", "values", "texts"),
     [
@@ -364,9 +490,8 @@ def test_schema_drift_and_bad_requests_are_refused() -> None:
             error = refused(partial(source.read_chunk, LINES, cut, after, 1))
             assert error.code is ReasonCode.SOURCE_REQUEST_INVALID
         forged = cut.model_copy(update={"value": "1'; DROP TABLE journal_lines; --"})
-        assert (
-            refused(lambda: source.read_chunk(LINES, forged, None, 1)).code is ReasonCode.CUT_LOST
-        )
+        error = refused(partial(source.read_chunk, LINES, forged, None, 1))
+        assert error.code is ReasonCode.SOURCE_REQUEST_INVALID
     other = ObjectName("other")
     assert refused(lambda: source.describe(other)).code is ReasonCode.SOURCE_REQUEST_INVALID
     missing = connector((contract_of("t_missing"),))
@@ -504,7 +629,9 @@ def test_a_released_or_foreign_cut_is_lost() -> None:
     source = connector()
     cut = source.acquire_cut()
     # The same snapshot id from another keeper session, as after a server restart, is not this cut.
-    reused = cut.model_copy(update={"holder": "1:1.000000"})
+    parsed = postgresql.parse_cut(cut)
+    value = postgresql.cut_value(parsed.snapshot, parsed.system_identifier, "0" * 32)
+    reused = cut.model_copy(update={"value": value})
     assert refused(lambda: source.read_chunk(LINES, reused, None, 1)).code is ReasonCode.CUT_LOST
     source.release_cut(cut)
     source.release_cut(cut)  # idempotent
@@ -541,8 +668,9 @@ def test_the_connector_conforms_in_and_out_of_process() -> None:
         assert conformance.run(lambda: remote) == report
 
 
-def _keeper(lifetime_s: int, made: str) -> tuple[threading.Thread, io.BytesIO]:
-    wire = json.dumps({"dsn": made, "lifetime_s": lifetime_s}).encode() + b"\n"
+def _keeper(lifetime_s: int, made: str, holder: str) -> tuple[threading.Thread, io.BytesIO]:
+    request = {"dsn": made, "lifetime_s": lifetime_s, "holder": holder}
+    wire = json.dumps(request).encode() + b"\n"
     out = io.BytesIO()
     thread = threading.Thread(
         target=postgresql_keeper.run, args=(io.BytesIO(wire), out), daemon=True
@@ -553,29 +681,26 @@ def _keeper(lifetime_s: int, made: str) -> tuple[threading.Thread, io.BytesIO]:
 
 def test_the_keeper_holds_until_its_session_ends_or_its_time_is_up() -> None:
     """The keeper loop in this process, so that each way it ends is seen."""
-    thread, out = _keeper(1, dsn("lpi_source_ro").get_secret_value())
+    real = dsn("lpi_source_ro").get_secret_value()
+    thread, out = _keeper(1, real, "a" * 32)
     thread.join(30)
     assert not thread.is_alive()
-    assert set(json.loads(out.getvalue())) == {"snapshot", "holder"}
+    assert set(json.loads(out.getvalue())) == {"snapshot", "system_identifier"}
 
-    thread, out = _keeper(120, dsn("lpi_source_ro").get_secret_value())
+    thread, out = _keeper(120, real, "b" * 32)
     deadline = time.monotonic() + 30
     while not out.getvalue():
         assert time.monotonic() < deadline
         time.sleep(1)
-    made = json.loads(out.getvalue())
-    cut = base.Cut(
-        kind="pg_snapshot",
-        value=made["snapshot"],
-        strength=CutStrength.SNAPSHOT,
-        holder=made["holder"],
-    )
+    said = json.loads(out.getvalue())
+    value = postgresql.cut_value(said["snapshot"], said["system_identifier"], "b" * 32)
+    cut = base.Cut(kind="pg_snapshot", value=value, strength=CutStrength.SNAPSHOT)
     connector().release_cut(cut)
     thread.join(30)
     assert not thread.is_alive()
 
-    wrong = make_conninfo(dsn("lpi_source_ro").get_secret_value(), password="wrong")  # noqa: S106 -- meant to fail
-    thread, out = _keeper(1, wrong)
+    wrong = make_conninfo(real, password="wrong")  # noqa: S106 -- meant to fail
+    thread, out = _keeper(1, wrong, "c" * 32)
     thread.join(30)
     assert json.loads(out.getvalue()) == {"error": "SOURCE_FAILED"}
     bad = io.BytesIO()
@@ -588,6 +713,13 @@ def test_a_keeper_that_cannot_start_is_typed(monkeypatch: pytest.MonkeyPatch) ->
     for argv in ([str(ROOT / "no-such-python")], [sys.executable, "-I", "-c", "pass"]):
         monkeypatch.setattr(postgresql, "KEEPER_ARGV", argv)
         assert refused(source.acquire_cut).code is ReasonCode.SOURCE_FAILED
+
+
+def test_a_keeper_that_never_answers_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = connector(connect_timeout_s=2, statement_timeout_s=3)
+    silent = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
+    monkeypatch.setattr(postgresql, "KEEPER_ARGV", silent)
+    assert refused(source.acquire_cut).code is ReasonCode.SOURCE_TIMEOUT
 
 
 def test_errors_contain_no_row_values_or_password(caplog: pytest.LogCaptureFixture) -> None:

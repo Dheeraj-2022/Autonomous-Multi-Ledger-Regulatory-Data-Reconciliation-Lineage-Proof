@@ -57,14 +57,13 @@ class SchemaDescription(_Model):
 class Cut(_Model):
     """One consistent point of the source.
 
-    ``holder`` names whatever keeps the cut open, so that a later reader can tell this cut from
-    a new one that was given the same ``value``. A run that resumes must keep all four fields.
+    ``value`` names this cut and no other, on any server and after any restart: ``batch_key``
+    hashes it, and the object paths and salts follow from that. A connector states its format.
     """
 
     kind: str
     value: str
     strength: CutStrength
-    holder: str
 
 
 class RawChunk(_Model):

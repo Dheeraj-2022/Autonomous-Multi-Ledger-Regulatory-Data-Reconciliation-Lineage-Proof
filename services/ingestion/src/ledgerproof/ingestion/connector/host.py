@@ -12,12 +12,26 @@ import json
 import os
 import sys
 from collections.abc import Callable, Mapping
-from typing import IO, Final, Literal
+from typing import IO, Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    JsonValue,
+    SecretStr,
+    TypeAdapter,
+    ValidationError,
+    field_serializer,
+)
 
 from ledgerproof.ingestion.connector import base
-from ledgerproof.ingestion.errors import IngestError, ReasonCode
+from ledgerproof.ingestion.errors import (
+    UNSAFE_ID,
+    IngestError,
+    ReasonCode,
+    is_safe_identifier,
+)
 from ledgerproof.ingestion.types import ObjectName
 
 MAX_MESSAGE_BYTES: Final = 128 * 1024 * 1024  # a full chunk in base64, and its keys
@@ -60,7 +74,11 @@ class _Message(BaseModel):
 
 class Init(_Message):
     factory: str
-    config: str
+    config: SecretStr  # masked in any repr; only the wire form carries it
+
+    @field_serializer("config", when_used="json")
+    def _reveal(self, config: SecretStr) -> str:
+        return config.get_secret_value()
 
 
 class Request(_Message):
@@ -72,11 +90,19 @@ class Request(_Message):
     scope: base.CloseScope | None = None
 
 
+def _id_name(name: str) -> str:
+    """The names of a reply's ids become keyword arguments of the parent's error."""
+    if name != UNSAFE_ID and (name == "code" or not is_safe_identifier(name)):
+        msg = "not an id name"
+        raise ValueError(msg)
+    return name
+
+
 class Reply(_Message):
     ok: bool
     result: JsonValue = None
     code: ReasonCode | None = None
-    ids: dict[str, str] = {}
+    ids: dict[Annotated[str, AfterValidator(_id_name)], str] = {}
 
 
 def _protocol() -> IngestError:
@@ -171,7 +197,7 @@ def serve(reader: IO[bytes], writer: IO[bytes], *, load: Loader = load_factory) 
         return
     try:
         init = Init.model_validate_json(first)
-        connector = load(init.factory)(init.config)
+        connector = load(init.factory)(init.config.get_secret_value())
     except Exception as error:
         _send(writer, _failure(error))
         return

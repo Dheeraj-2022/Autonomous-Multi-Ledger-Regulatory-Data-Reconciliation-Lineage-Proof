@@ -57,7 +57,7 @@ class HostClient:
             )
         except OSError:
             raise IngestError(ReasonCode.SOURCE_HOST_CRASHED) from None
-        init = host.Init(factory=factory, config=config.get_secret_value())
+        init = host.Init(factory=factory, config=config)
         try:
             self._exchange(init.model_dump_json().encode())
         except IngestError:
@@ -77,7 +77,10 @@ class HostClient:
 
     def kill(self) -> None:
         self._child.kill()
-        self._child.wait(_REAP_SECONDS)
+        try:
+            self._child.wait(_REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise IngestError(ReasonCode.SOURCE_TIMEOUT) from None
 
     def close(self) -> None:
         """Close the pipes; a child that does not then leave is killed."""

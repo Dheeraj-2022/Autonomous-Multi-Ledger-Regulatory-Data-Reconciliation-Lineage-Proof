@@ -79,11 +79,20 @@ only workflow after `scale.yml` was added. Fixed in `2ea7422`, then the run abov
    10M. **Decided (ADR-0007, 2026-12-21):** L00 claims the generator to 10M rows, and oracle
    verification only up to the largest size a CI scale report shows passing. A streaming oracle
    is follow-up work, not L00.
-3. **CI results not yet reviewed.** The branch was pushed on 2026-12-21 (`ed4534e`, then
-   `2ea7422`), so `ci.yml` and the `scale.yml` 1M job run for the first time on GitHub. Their
-   results have not been read from this machine (no `gh` CLI). Expect `ed4534e`'s `test` job to
-   fail on the workflow-list test fixed in `2ea7422`. Until the GitHub run of `2ea7422` is
-   checked, every CI job, including gate-L00 and scale-1m, is unproven on GitHub runners.
+3. **CI on GitHub: reviewed 2026-12-22.** Every `ci.yml` run before PR #2 failed. That is
+   six runs, 2026-12-13 to 2026-12-20, including the merge of PR #1 into `main` (run
+   50605342061). Run 50023546317 (2026-12-17) failed at `float-ban` and `static (ubuntu-24.04)`.
+   The other five failed only at `gate-L00`, which always stopped at step 0: the runner's
+   BuildKit kept the Dockerfile base images (busybox, otel collector) in its build cache, not in
+   the image store. Fixed in `e16b927` (`make pull` now pulls each Dockerfile `FROM` image
+   explicitly). On PR #2 at `e16b927` (run 51019487710), **`gate-L00` passed on a GitHub runner
+   for the first time** (6 min 45 s), along with static (Ubuntu and Windows), test, float-ban,
+   import-contracts, secret-scan and terraform. The only failure was `dependency-audit`:
+   pillow 13.0.0 has CVE-2026-137940 and no fixed release. The owner approved a time-boxed waiver
+   (`tools/audit-waivers.json`, expires 2027-01-31; `86caf10`). pillow is used only by the
+   test-only chaos generator, which never uses the affected `ImageMath`, and a test enforces
+   that. **Remove the waiver when pillow ships a fix;** the audit fails on its own once the
+   waiver expires or goes stale.
 4. **Done: the final whole-branch review (plan A11), 2026-12-19.** Four confirmed findings
    were fixed test-first:
    - a Decimal canonical-form hash collision (`1E-1000000` hashed like `0`; see the

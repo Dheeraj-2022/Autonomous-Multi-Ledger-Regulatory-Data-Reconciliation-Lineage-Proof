@@ -140,6 +140,7 @@ def test_init_adds_the_source_passwords_and_keeps_every_old_line(tmp_path: Path)
     new = path.read_bytes().splitlines(keepends=True)
     assert set(result.created) == set(added)
     assert [line for line in old if line not in new] == []
+    assert len(new) == len(old) + len(added)
 
 
 def test_init_generates_the_object_store_secret_and_the_dev_kms_seed(tmp_path: Path) -> None:

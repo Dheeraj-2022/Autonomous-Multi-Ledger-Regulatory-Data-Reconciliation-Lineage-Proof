@@ -46,7 +46,7 @@ class RowsConnector:
             raise IngestError(ReasonCode.SOURCE_TIMEOUT, object="rows")
         # A stray print must not reach the protocol stream.
         print("noise")  # noqa: T201
-        return base.Health(ok=self.mode != "unhealthy", server_version=f"env={len(os.environ)}")
+        return base.Health(ok=self.mode != "unhealthy", server_version=",".join(sorted(os.environ)))
 
     def check_read_only(self) -> base.ReadOnlyEvidence:
         return base.ReadOnlyEvidence(role="reader", checks=("none",))
@@ -62,7 +62,7 @@ class RowsConnector:
         self.taken += 1
         value = f"cut-{self.taken}"
         self.live.add(value)
-        return base.Cut(kind="test", value=value, strength=CutStrength.SNAPSHOT, holder="0")
+        return base.Cut(kind="test", value=value, strength=CutStrength.SNAPSHOT)
 
     def read_chunk(
         self, obj: ObjectName, cut: base.Cut, after: bytes | None, limit: int

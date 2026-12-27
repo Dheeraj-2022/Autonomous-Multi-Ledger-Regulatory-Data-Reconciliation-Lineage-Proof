@@ -84,8 +84,9 @@ def test_every_method_crosses_the_process_boundary() -> None:
 
 def test_the_child_gets_an_empty_environment() -> None:
     with client() as remote:
-        # Windows adds nothing a secret could hide in; at most SystemRoot is passed for sockets.
-        assert int(remote.health().server_version.removeprefix("env=")) <= 2
+        # Names only. Windows needs SystemRoot to open a socket; nothing else is passed.
+        names = set(filter(None, remote.health().server_version.split(",")))
+        assert {name.upper() for name in names} <= {"SYSTEMROOT"}
 
 
 def test_driver_crash_is_contained() -> None:
@@ -164,7 +165,7 @@ def _message(payload: bytes) -> bytes:
 
 def _serve(*messages: bytes, mode: str = "ok") -> list[dict[str, object]]:
     """The host loop in this process, so that its every branch is seen."""
-    init = host.Init(factory=support.FACTORY, config=config(mode).get_secret_value())
+    init = host.Init(factory=support.FACTORY, config=config(mode))
     reader = io.BytesIO(b"".join(map(_message, (init.model_dump_json().encode(), *messages))))
     writer = io.BytesIO()
     host.serve(reader, writer, load=support.load)
@@ -176,7 +177,7 @@ def _serve(*messages: bytes, mode: str = "ok") -> list[dict[str, object]]:
 
 
 def test_serve_answers_each_request_and_refuses_bad_ones() -> None:
-    cut = {"kind": "test", "value": "cut-1", "strength": "SNAPSHOT", "holder": "0"}
+    cut = {"kind": "test", "value": "cut-1", "strength": "SNAPSHOT"}
     scope = {"legal_entity": "E", "ledger": "L", "period": "2026-01"}
     requests = [
         {"method": "capabilities"},
@@ -242,7 +243,7 @@ def test_conformance_catches_each_defect(mode: str, check: str) -> None:
 
 
 def test_the_child_leaves_when_its_parent_closes_the_pipe() -> None:
-    init = host.Init(factory="x", config="{}").model_dump_json().encode()
+    init = host.Init(factory="x", config=SecretStr("{}")).model_dump_json().encode()
     done = subprocess.run(
         [sys.executable, "-I", str(SCRIPT)],
         input=_message(init),
@@ -253,3 +254,44 @@ def test_the_child_leaves_when_its_parent_closes_the_pipe() -> None:
     )
     assert done.returncode == 0
     assert b"SOURCE_REQUEST_INVALID" in done.stdout
+
+
+def test_the_first_message_hides_the_configuration_in_its_repr() -> None:
+    init = host.Init(factory="x", config=config())
+    leaked = "hunter2" in repr(init) + str(init) + repr(init.model_dump())
+    assert not leaked
+    assert b"hunter2" in init.model_dump_json().encode()  # the wire does carry it
+
+
+@pytest.mark.parametrize("name", ["code", "a b", "../x"])
+def test_a_reply_whose_id_has_a_bad_name_is_refused(name: str) -> None:
+    reply = json.dumps({"ok": False, "code": "CUT_LOST", "ids": {name: "x"}}).encode()
+    script = (
+        "import sys, time\n"
+        f"m = {reply!r}\n"
+        "sys.stdout.buffer.write(len(m).to_bytes(4, 'big') + m)\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(30)\n"
+    )
+    argv = [sys.executable, "-I", "-c", script]
+    call = partial(HostClient, support.FACTORY, config(), argv=argv, timeout_s=20)
+    assert code_of(call) is ReasonCode.SOURCE_HOST_PROTOCOL
+
+
+def test_an_unsafe_id_still_crosses_as_unsafe() -> None:
+    error = IngestError(ReasonCode.CUT_LOST, **{"a b": "c d"})
+    reply = host.Reply(ok=False, code=error.code, ids=error.ids)
+    assert reply.ids == {"<unsafe>": "<unsafe>"}
+
+
+def test_a_child_that_outlives_its_kill_is_a_typed_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    with client() as remote:
+        process = remote._child
+        wait = process.wait
+
+        def never(timeout: float | None = None) -> int:
+            raise subprocess.TimeoutExpired("host", timeout or 0)
+
+        monkeypatch.setattr(process, "wait", never)
+        assert code_of(remote.kill) is ReasonCode.SOURCE_TIMEOUT
+        monkeypatch.setattr(process, "wait", wait)

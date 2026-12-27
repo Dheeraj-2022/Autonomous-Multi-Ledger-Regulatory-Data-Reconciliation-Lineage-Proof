@@ -29,6 +29,14 @@ GRANT CONNECT ON DATABASE sim_bank TO lpi_source_ro;
 
 \connect sim_bank
 SET statement_timeout = '60s';
+-- Creating a large object needs no privilege: only the right to run these functions.
+REVOKE EXECUTE ON FUNCTION
+    pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer),
+    pg_catalog.lo_from_bytea(oid, bytea), pg_catalog.lo_import(text),
+    pg_catalog.lo_import(text, oid), pg_catalog.lo_put(oid, bigint, bytea),
+    pg_catalog.lo_truncate(integer, integer), pg_catalog.lo_truncate64(integer, bigint),
+    pg_catalog.lo_unlink(oid), pg_catalog.lowrite(integer, bytea)
+    FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO lpi_source_ro;
 SET ROLE sim_owner;
