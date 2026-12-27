@@ -460,6 +460,22 @@ Scope, interfaces and tests are fixed here. Steps come in each phase's own plan 
   use, a test against real S3 must show that the application can neither shorten nor lift a
   lock, and that a plain PUT without `If-None-Match` cannot add a version. The policy will also
   need `s3:ListBucketVersions` there.
+- **PostgreSQL write paths outside the read-only check (Task 8).** As `lpi_source_ro`, with
+  `default_transaction_read_only` on, `pg_logical_emit_message` succeeds and writes to the WAL.
+  The check also does not see other databases, `TEMP` granted through `PUBLIC`, or
+  `SECURITY DEFINER` functions. Settle these before any real source is connected.
+- **Operator guidance for a real source (Task 8).** The source's DBA must revoke the `lo_*`
+  functions from `PUBLIC`. Otherwise the connector refuses the credential, which is the safe
+  result, but the runbook must say so.
+- **Decoder on Windows (Task 4, R31).** `kill()` ends only the venv redirector, so a stalled
+  decoder can outlive its call. Production runs on Linux. Decide whether Windows needs a Job
+  Object.
+- **Credentials and tenancy (Tasks 5 and 6).**
+  - The `ingest-roles` and `l01-init` one-shots put passwords in statement text or on a command
+    line.
+  - Tenant isolation rests on a session-settable setting.
+  - MinIO grants `ListObjectVersions` under `s3:ListBucket`.
+  - The `b-{batch_key[:32]}` object prefix is an unsalted hash of a guessable scope.
 
 **What Phase 5 can honestly claim.** SAP, Fusion, Db2 for z/OS, SharePoint and mail need real test systems from a bank. Without them those connectors are labelled `NOT TESTED` or `TESTED: EMULATOR`, and I will not call Layer 01 done on that basis without your written acceptance. The `UNVERIFIED` items in the decisions document are settled at the start of the phase that needs them.
 
