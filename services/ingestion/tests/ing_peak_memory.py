@@ -1,8 +1,10 @@
-"""How much the parent's memory grows while it refuses a forged reply, in a fresh process.
+"""How much the parent's memory grows while it handles one reply, in a fresh process.
 
-Usage: ``ing_peak_memory.py REPLY_PATH RECORDS``. Prints the reason code and the growth in
-bytes. ``tracemalloc`` would not see memory held by a native parser; the process's own
-figures do.
+Usage: ``ing_peak_memory.py CONTRACT CHUNK REPLY``: the contract as JSON, the chunk the parent
+sent, and the child's reply. It does what ``ProcessRecordCore.decode`` does around the child:
+frames the chunk, bounds the reply, and checks it. Prints the outcome and the growth in bytes,
+the parent's own framing included. ``tracemalloc`` would not see memory held by a native
+parser; the process's own figures do.
 """
 
 from __future__ import annotations
@@ -10,9 +12,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from ledgerproof.ingestion.decode.frames import encode_frame, split_records
-from ledgerproof.ingestion.decode.protocol import decode_reply
-from ledgerproof.ingestion.errors import IngestError
+from ledgerproof.ingestion.contract.model import SourceContract
+from ledgerproof.ingestion.decode import client
+from ledgerproof.ingestion.errors import IngestError, ReasonCode
 
 if sys.platform == "win32":
     import ctypes
@@ -54,13 +56,16 @@ else:
         return now, peak
 
 
-def main(path: str, records: int) -> None:
-    chunk = encode_frame([]) * records
-    spans = tuple(span for span, _ in split_records(chunk, 1, (0,)))
-    data = Path(path).read_bytes()
+def main(contract_path: str, chunk_path: str, reply_path: str) -> None:
+    contract = SourceContract.model_validate_json(Path(contract_path).read_bytes())
+    chunk = Path(chunk_path).read_bytes()
+    data = Path(reply_path).read_bytes()
     before, _ = memory()
     try:
-        decode_reply(data, spans=spans, fields=["id"])
+        expected = client.expect_reply(chunk, contract)
+        if len(data) > client._reply_bound(len(chunk), expected, contract):
+            raise IngestError(ReasonCode.DECODER_OVERSIZE)
+        client.check_reply(data, expected)
         outcome = "ACCEPTED"
     except IngestError as error:
         outcome = error.code.value
@@ -68,4 +73,4 @@ def main(path: str, records: int) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]))
+    main(sys.argv[1], sys.argv[2], sys.argv[3])

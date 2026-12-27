@@ -1,9 +1,9 @@
 """``RecordCore`` over a child process, and the parent's checks on what the child claims.
 
-The child is untrusted (design TB3). Its reply is used only if its spans are, byte for byte,
-the ones the parent found in the chunk itself, every span is matched to exactly one row or
-reject, and the rows fit the contract's schema. Values inside a row are the one
-thing only a second decoder could check; the control totals do that later.
+The child is untrusted (design TB3). Its reply is used only if its spans and its Arrow schema
+message are, byte for byte, the ones the parent made itself, every span is matched to exactly
+one row or reject, and the rows are valid Arrow. Values inside a row are the one thing only a
+second decoder could check; the control totals do that later.
 """
 
 from __future__ import annotations
@@ -23,9 +23,10 @@ from ledgerproof.ingestion.decode.frames import MAX_CHUNK_BYTES, RecordSpan, spl
 from ledgerproof.ingestion.decode.protocol import (
     REJECT_BYTES,
     DecodeResult,
+    Expected,
     decode_reply,
     encode_request,
-    encode_spans,
+    expect,
 )
 from ledgerproof.ingestion.decode.reference import arrow_schema, commit_entries
 from ledgerproof.ingestion.decode.worker import EXIT_MEMORY
@@ -45,18 +46,33 @@ def _send(pipe: BinaryIO, request: bytes) -> None:
         pass
 
 
-def _reply_bound(chunk_length: int, spans: Sequence[RecordSpan], contract: SourceContract) -> int:
+def _reply_bound(chunk_length: int, expected: Expected, contract: SourceContract) -> int:
     """The most bytes an honest reply to this chunk has.
 
-    ``spans`` are the parent's own, so their message is known exactly, and there is at most
+    The spans are the parent's own, so their message is known exactly, and there is at most
     one fixed-width reject per span. In the rows a value and its key are copies of chunk
     bytes, and every other column costs a fixed width, except that a missing field adds its
     name.
     """
     row = 64 + sum(32 + len(field.name) for field in contract.fields)
-    rows = 64 * 1024 + 1024 * len(contract.fields) + 2 * chunk_length + len(spans) * row
+    records = len(expected.spans)
+    rows = 64 * 1024 + 1024 * len(contract.fields) + 2 * chunk_length + records * row
     lengths = 3 * 4  # one length prefix per message
-    return lengths + len(encode_spans(spans)) + len(spans) * REJECT_BYTES + rows
+    return lengths + len(expected.spans_message) + records * REJECT_BYTES + rows
+
+
+def expect_reply(chunk: bytes, contract: SourceContract) -> Expected:
+    """The parent's own framing of the chunk: it bounds the reply and is what it is held to."""
+    found = split_records(chunk, len(contract.fields), contract.key_positions)
+    fields = [field.name for field in contract.fields]
+    return expect([span for span, _ in found], fields, arrow_schema(contract))
+
+
+def check_reply(data: bytes | bytearray, expected: Expected) -> DecodeResult:
+    """Everything the parent checks in a reply before it uses any of it."""
+    result = decode_reply(data, expected)
+    _check(result)
+    return result
 
 
 class ProcessRecordCore:
@@ -86,15 +102,10 @@ class ProcessRecordCore:
     def decode(self, chunk: bytes, contract: SourceContract) -> DecodeResult:
         if len(chunk) > MAX_CHUNK_BYTES:
             raise IngestError(ReasonCode.DECODER_OVERSIZE)
-        # Framed here first: it bounds the reply, and it is what the reply is held to.
-        found = split_records(chunk, len(contract.fields), contract.key_positions)
-        spans = tuple(span for span, _ in found)
-        limit = min(_reply_bound(len(chunk), spans, contract), self._max_output_bytes)
+        expected = expect_reply(chunk, contract)
+        limit = min(_reply_bound(len(chunk), expected, contract), self._max_output_bytes)
         output = self._exchange(encode_request(chunk, contract), limit, contract.object)
-        fields = [field.name for field in contract.fields]
-        result = decode_reply(output, spans=spans, fields=fields)
-        _check(result, contract)
-        return result
+        return check_reply(output, expected)
 
     def commit(
         self, chunk: bytes, spans: Sequence[RecordSpan], k_batch: bytes, start: int, schema: str
@@ -186,15 +197,14 @@ def _reap(child: subprocess.Popen[bytes], threads: Sequence[threading.Thread]) -
     return reaped
 
 
-def _check(result: DecodeResult, contract: SourceContract) -> None:
-    """Refuse rows and rejects that do not account for the parent's spans, one for one."""
+def _check(result: DecodeResult) -> None:
+    """Refuse rows and rejects that do not account for the parent's spans, one for one.
+
+    ``decode_reply`` has already held the rows to the parent's own schema and their number
+    to the spans less the rejects, before anything turned a row into a Python object.
+    """
     spans = result.spans
     rows = result.rows
-    # Counted before anything turns a row into a Python object.
-    if rows.num_rows + len(result.rejects) != len(spans):
-        raise _refused()
-    if not rows.schema.equals(arrow_schema(contract), check_metadata=True):
-        raise _refused()
     try:
         rows.validate(full=True)
     except pa.ArrowException:

@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import io
 import json
 import logging
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -24,7 +27,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from ledgerproof.ingestion.contract.model import ContractError, SourceContract, load_contract
-from ledgerproof.ingestion.decode import client, worker
+from ledgerproof.ingestion.decode import client, protocol, worker
 from ledgerproof.ingestion.decode.client import ProcessRecordCore
 from ledgerproof.ingestion.decode.frames import (
     MAX_CHUNK_BYTES,
@@ -464,9 +467,22 @@ def test_messages_are_length_prefixed_and_bounded() -> None:
         assert code_of(call) is ReasonCode.DECODER_PROTOCOL
 
 
-def test_a_reply_survives_the_round_trip() -> None:
-    result = decode(record(), record(amount=b"x"), b"junk")
-    back = decode_reply(encode_reply(result, NAMES), spans=result.spans, fields=NAMES)
+def read_back(data: bytes, chunk: bytes, contract: SourceContract = SIM_GL) -> DecodeResult:
+    """``data`` read as the reply to ``chunk``, as the parent reads it."""
+    return decode_reply(data, client.expect_reply(chunk, contract))
+
+
+@pytest.mark.parametrize(
+    "chunk",
+    [
+        pytest.param(record() + record(amount=b"x") + b"junk", id="rows and rejects"),
+        pytest.param(record(amount=b"x"), id="no rows"),
+        pytest.param(b"", id="empty"),
+    ],
+)
+def test_a_reply_survives_the_round_trip(chunk: bytes) -> None:
+    result = REFERENCE.decode(chunk, SIM_GL)
+    back = read_back(encode_reply(result, NAMES), chunk)
     assert back.rows.equals(result.rows)
     assert (back.spans, back.rejects) == (result.spans, result.rejects)
 
@@ -496,7 +512,7 @@ def test_worker_applies_the_limit_before_reading_input() -> None:
     assert worker.run(ARGV, stdin, out, limit) == 0
     assert seen == [(1000, 0)]
     expected = REFERENCE.decode(chunk, SIM_GL)
-    got = decode_reply(out.getvalue(), spans=expected.spans, fields=NAMES)
+    got = read_back(out.getvalue(), chunk)
     assert got.rows.equals(expected.rows)
 
 
@@ -599,7 +615,7 @@ def test_one_deadline_covers_the_whole_exchange(monkeypatch: pytest.MonkeyPatch)
     assert time.monotonic() - started < 6 + client._REAP_SECONDS
     # A second full wait would be given 6. If end-of-file never came (a stall, or a child that
     # took over 3 s to start), there is no exit wait, only the reap's.
-    assert all(wait <= 3 or wait == client._REAP_SECONDS for wait in waits)
+    assert all(0 <= wait <= 3 or wait == client._REAP_SECONDS for wait in waits)
 
 
 @pytest.mark.parametrize("failing", [1, 2], ids=["sender", "receiver"])
@@ -847,14 +863,54 @@ def messages(spans: bytes, rejects: bytes, rows: bytes) -> bytes:
     return stream.getvalue()
 
 
+def parts(data: bytes) -> list[bytes]:
+    """A reply's three messages: spans, rejects and rows."""
+    stream = io.BytesIO(data)
+    return [read_message(stream, len(data)) for _ in range(3)]
+
+
 HONEST_REPLY = encode_reply(HONEST, NAMES)
-_parts = io.BytesIO(HONEST_REPLY)
-SPANS, REJECTS, BODY = (read_message(_parts, len(HONEST_REPLY)) for _ in range(3))
+SPANS, REJECTS, BODY = parts(HONEST_REPLY)
 
 
 def reject(index: int, code: int, field: int) -> bytes:
     """One reject as it travels: u32 span index, u8 code, u16 field (0 is none)."""
     return index.to_bytes(4, "big") + bytes([code]) + field.to_bytes(2, "big")
+
+
+def arrow_stream(rows: pa.Table, compression: str | None = None) -> bytes:
+    sink = pa.BufferOutputStream()
+    options = pa.ipc.IpcWriteOptions(compression=compression)
+    with pa.ipc.new_stream(sink, rows.schema, options=options) as writer:
+        writer.write_table(rows)
+    return bytes(sink.getvalue().to_pybytes())
+
+
+def arrow_messages(stream: bytes) -> list[bytes]:
+    """The stream's messages, each with its framing; the end marker is left out."""
+    found = pa.ipc.MessageReader.open_stream(pa.py_buffer(stream))
+    return [message.serialize().to_pybytes() for message in found]
+
+
+END = b"\xff\xff\xff\xff" + bytes(4)
+SCHEMA_MESSAGE, BATCH = arrow_messages(BODY)
+DICTIONARY = arrow_messages(arrow_stream(pa.table({"a": pa.array(["x"]).dictionary_encode()})))[1]
+
+
+def padded(message: bytes, by: int) -> bytes:
+    """``message`` with ``by`` zero bytes added to its metadata, which still reads the same."""
+    size = int.from_bytes(message[4:8], "little")
+    head = message[:4] + (size + by).to_bytes(4, "little") + message[8 : 8 + size]
+    return head + bytes(by) + message[8 + size :]
+
+
+def test_the_rows_start_with_the_parents_own_schema_message() -> None:
+    """The child writes the schema the way the parent does, so honest replies match."""
+    assert BODY == SCHEMA_MESSAGE + BATCH + END
+    assert arrow_schema(SIM_GL).serialize().to_pybytes() == SCHEMA_MESSAGE
+    wide = REFERENCE.decode(encode_frame([b"1", *[b""] * 40]), wide_contract())
+    rows = parts(encode_reply(wide, ["id", *LONG]))[2]
+    assert rows.startswith(arrow_schema(wide_contract()).serialize().to_pybytes())
 
 
 @pytest.mark.parametrize(
@@ -870,6 +926,31 @@ def reject(index: int, code: int, field: int) -> bytes:
         pytest.param(messages(SPANS, reject(2**32 - 1, 0, 0), BODY), id="index past"),
         pytest.param(messages(SPANS, REJECTS, b"not arrow"), id="not Arrow"),
         pytest.param(messages(SPANS, REJECTS, BODY[: len(BODY) // 2]), id="truncated Arrow"),
+        pytest.param(messages(SPANS + b"x", REJECTS, BODY), id="part of a span"),
+        pytest.param(messages(SPANS[:-1], REJECTS, BODY), id="key past the spans"),
+        pytest.param(messages(SPANS, REJECTS, SCHEMA_MESSAGE + END), id="no batch"),
+        # The pre-1.0 framing, which pyarrow still reads: no continuation marker.
+        pytest.param(
+            messages(SPANS, REJECTS, SCHEMA_MESSAGE + BATCH[4:] + END), id="legacy batch framing"
+        ),
+        pytest.param(messages(SPANS, REJECTS, SCHEMA_MESSAGE + BATCH), id="no end of stream"),
+        pytest.param(messages(SPANS, REJECTS, BODY + END), id="bytes after the end"),
+        pytest.param(
+            messages(SPANS, REJECTS, SCHEMA_MESSAGE + BATCH + BATCH + END), id="two batches"
+        ),
+        pytest.param(
+            messages(SPANS, REJECTS, SCHEMA_MESSAGE + SCHEMA_MESSAGE + BATCH + END),
+            id="a second schema",
+        ),
+        pytest.param(
+            messages(SPANS, REJECTS, SCHEMA_MESSAGE + DICTIONARY + BATCH + END),
+            id="a dictionary batch",
+        ),
+        # Read the same by pyarrow, but longer than any honest batch's metadata.
+        pytest.param(
+            messages(SPANS, REJECTS, SCHEMA_MESSAGE + padded(BATCH, 8) + END),
+            id="batch metadata past the bound",
+        ),
     ],
 )
 def test_unreadable_replies_are_refused(tmp_path: Path, data: bytes) -> None:
@@ -877,12 +958,13 @@ def test_unreadable_replies_are_refused(tmp_path: Path, data: bytes) -> None:
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
-def arrow_stream(rows: pa.Table, compression: str | None = None) -> bytes:
-    sink = pa.BufferOutputStream()
-    options = pa.ipc.IpcWriteOptions(compression=compression)
-    with pa.ipc.new_stream(sink, rows.schema, options=options) as writer:
-        writer.write_table(rows)
-    return bytes(sink.getvalue().to_pybytes())
+def test_padded_batch_metadata_is_read_the_same() -> None:
+    """So the case above is refused by the bound alone."""
+    plain, wider = (
+        pa.ipc.read_record_batch(pa.ipc.read_message(pa.py_buffer(m)), HONEST.rows.schema)
+        for m in (BATCH, padded(BATCH, 8))
+    )
+    assert wider.equals(plain)
 
 
 @pytest.mark.parametrize("compression", ["lz4", "zstd"])
@@ -898,6 +980,44 @@ def test_a_dictionary_batch_is_refused(tmp_path: Path) -> None:
     assert code_of(lambda: core.decode(CHUNK, SIM_GL)) is ReasonCode.DECODER_PROTOCOL
 
 
+def metadata(message: bytes) -> bytes:
+    return message[8 : 8 + int.from_bytes(message[4:8], "little")]
+
+
+def with_custom_metadata(rows: pa.Table) -> bytes:
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, rows.schema) as writer:
+        writer.write_batch(rows.to_batches()[0], custom_metadata={"k": "v"})
+    return arrow_messages(sink.getvalue().to_pybytes())[1]
+
+
+# An empty Message table: a root offset, a vtable of no fields, and the table.
+NO_HEADER = (8).to_bytes(4, "little") + b"\x04\x00\x04\x00" + (4).to_bytes(4, "little")
+
+
+@pytest.mark.parametrize(
+    ("message", "plain"),
+    [
+        pytest.param(metadata(BATCH), True, id="honest"),
+        pytest.param(
+            metadata(arrow_messages(arrow_stream(HONEST.rows, "lz4"))[1]), False, id="lz4"
+        ),
+        pytest.param(metadata(with_custom_metadata(HONEST.rows)), False, id="custom metadata"),
+        pytest.param(metadata(SCHEMA_MESSAGE), False, id="schema"),
+        pytest.param(metadata(DICTIONARY), False, id="dictionary"),
+        pytest.param(NO_HEADER, False, id="no header"),
+    ],
+)
+def test_only_a_plain_record_batch_reaches_pyarrow(message: bytes, plain: bool) -> None:
+    """Read from the raw flatbuffer, before pyarrow parses the message."""
+    assert protocol._plain_batch(message) is plain
+
+
+@pytest.mark.parametrize("message", [b"", b"\x00", (2**20).to_bytes(4, "little")])
+def test_metadata_too_short_to_read_is_refused(message: bytes) -> None:
+    assert code_of(lambda: protocol._plain_batch(message)) is ReasonCode.DECODER_PROTOCOL
+
+
 def test_an_honest_replayed_reply_is_accepted(tmp_path: Path) -> None:
     result = reply(tmp_path, HONEST_REPLY).decode(CHUNK, SIM_GL)
     assert result.rows.equals(HONEST.rows)
@@ -909,14 +1029,24 @@ def test_an_honest_replayed_reply_is_accepted(tmp_path: Path) -> None:
 RECORDS = 100_000
 SPAN = encode_spans(REFERENCE.decode(encode_frame([]), SIM_GL).spans)  # one six-byte record's
 ONE_REJECT = reject(0, 0, 0)
+THINGS = contract_of(contract_dict())
+REJECTED = encode_frame([]) * RECORDS  # no record has the one column
+ACCEPTED = b"".join(encode_frame([b"%06d" % n]) for n in range(RECORDS))
 
 
-def measured(tmp_path: Path, data: bytes) -> tuple[str, int]:
-    """Refuse ``data`` as the reply to 100,000 records, in a process of its own."""
-    path = tmp_path / "forged.bin"
-    path.write_bytes(data)
+def measured(folder: Path, data: bytes, chunk: bytes) -> tuple[str, int]:
+    """The parent's outcome for ``data`` as the reply to ``chunk``, and how much its process
+    grew, framing included, in a process of its own.
+    """
+    files = {
+        "contract.json": THINGS.model_dump_json().encode(),
+        "chunk.bin": chunk,
+        "reply.bin": data,
+    }
+    for name, content in files.items():
+        (folder / name).write_bytes(content)
     done = subprocess.run(
-        [sys.executable, str(MEASURE), str(path), str(RECORDS)],
+        [sys.executable, str(MEASURE), *(str(folder / name) for name in files)],
         capture_output=True,
         check=True,
         timeout=60,
@@ -925,55 +1055,207 @@ def measured(tmp_path: Path, data: bytes) -> tuple[str, int]:
     return outcome.decode("ascii"), int(growth)
 
 
+@functools.cache
+def accepted() -> DecodeResult:
+    return REFERENCE.decode(ACCEPTED, THINGS)
+
+
+@functools.cache
 def honest_spans() -> bytes:
     """The spans of 100,000 six-byte records, as the parent writes them."""
-    return encode_spans(REFERENCE.decode(encode_frame([]) * RECORDS, SIM_GL).spans)
+    return encode_spans(REFERENCE.decode(REJECTED, THINGS).spans)
 
 
 def items(item: bytes, count: int) -> bytes:
     return b"[" + b",".join([item] * count) + b"]"
 
 
-HONEST_SIZE = RECORDS * len(SPAN)  # 2 MB: a spans message may be no longer than this
+HONEST_SIZE = RECORDS * len(SPAN)  # 2 MB, the parent's own spans message
 
 
-@pytest.mark.parametrize(
-    ("spans", "rejects", "code"),
-    [
-        # Longer than the parent's own: refused by its length.
-        pytest.param(items(b"null", 600_000), b"", "DECODER_PROTOCOL", id="nulls"),
-        pytest.param(items(b"1", 1_500_000), b"", "DECODER_PROTOCOL", id="numbers"),
-        pytest.param(items(b'"a"', 600_000), b"", "DECODER_PROTOCOL", id="strings"),
-        pytest.param(items(b"{}", 900_000), b"", "DECODER_PROTOCOL", id="objects"),
-        # Short enough to be compared, and walked to name the refusal.
-        pytest.param(items(b"null", 300_000), b"", "SPANS_DO_NOT_TILE", id="nulls that fit"),
-        pytest.param(items(b"{}", 500_000), b"", "SPANS_DO_NOT_TILE", id="objects that fit"),
-        pytest.param(bytes(HONEST_SIZE), b"", "SPANS_DO_NOT_TILE", id="zeros that fit"),
-        pytest.param(
-            None,  # the parent's own
-            ONE_REJECT * (RECORDS + 1),
-            "DECODER_PROTOCOL",
-            id="one reject too many",
-        ),
-    ],
-)
+SPAN_CASES: dict[str, tuple[Callable[[], bytes] | None, bytes, str]] = {
+    # Text where spans should be: the first key length runs past the message.
+    "nulls": (lambda: items(b"null", 600_000), b"", "DECODER_PROTOCOL"),
+    "numbers": (lambda: items(b"1", 1_500_000), b"", "DECODER_PROTOCOL"),
+    "strings": (lambda: items(b'"a"', 600_000), b"", "DECODER_PROTOCOL"),
+    "objects": (lambda: items(b"{}", 900_000), b"", "DECODER_PROTOCOL"),
+    "nulls that fit": (lambda: items(b"null", 300_000), b"", "DECODER_PROTOCOL"),
+    "objects that fit": (lambda: items(b"{}", 500_000), b"", "DECODER_PROTOCOL"),
+    # Readable spans, the first of them empty.
+    "zeros that fit": (lambda: bytes(HONEST_SIZE), b"", "SPANS_DO_NOT_TILE"),
+    "zeros, longer": (lambda: bytes(5 * HONEST_SIZE), b"", "SPANS_DO_NOT_TILE"),
+    # The parent's own spans. Without the cap of one reject per record, the second case
+    # would build 1.5 million objects.
+    "one reject too many": (None, ONE_REJECT * (RECORDS + 1), "DECODER_PROTOCOL"),
+    "many rejects": (None, ONE_REJECT * 1_500_000, "DECODER_PROTOCOL"),
+}
+
+
+@pytest.mark.parametrize("case", SPAN_CASES)
 def test_a_forged_reply_is_refused_without_building_from_it(
-    tmp_path: Path, spans: bytes | None, rejects: bytes, code: str
+    growth: dict[str, tuple[str, int]], case: str
 ) -> None:
-    """Parsing 600,000 of these items took over 270 MB. Whatever the reply holds, the process
-    now grows only by the parent's own encoding of its spans, about 17 MB.
+    """Parsing 600,000 of these items once took over 270 MB. Whatever the reply holds, the
+    parent grows by no more than twice what the honest reply costs it.
     """
-    sent = honest_spans() if spans is None else spans
-    outcome, growth = measured(tmp_path, messages(sent, rejects, b""))
-    assert outcome == code
-    assert growth < 32 * 1024 * 1024
+    outcome, grew = growth[case]
+    assert outcome == SPAN_CASES[case][2]
+    assert grew <= 2 * growth["honest rejects"][1], (grew, growth["honest rejects"])
 
 
 def test_spans_that_are_not_the_parents_are_not_parsed() -> None:
-    """A million spans of the right shape: the length alone refuses them."""
+    """A million spans of the right shape: the second does not start where the first ends,
+    and the walk stops there.
+    """
     data = messages(SPAN * 1_000_000, b"", BODY)
-    call = lambda: decode_reply(data, spans=HONEST.spans, fields=NAMES)  # noqa: E731
-    assert code_of(call) is ReasonCode.DECODER_PROTOCOL
+    assert code_of(lambda: read_back(data, CHUNK)) is ReasonCode.SPANS_DO_NOT_TILE
+
+
+def test_a_gap_is_named_whatever_the_keys_cost() -> None:
+    """Longer keys make the spans message longer than the parent's; it still does not tile."""
+    gap = dataclasses.replace(SECOND, length=SECOND.length - 1, native_key=bytes(100))
+    data = encode_reply(lie(spans=(FIRST, gap, THIRD)), NAMES)
+    assert len(parts(data)[0]) > len(SPANS)
+    assert code_of(lambda: read_back(data, CHUNK)) is ReasonCode.SPANS_DO_NOT_TILE
+
+
+# ------------------------------------------------------------------------------ hostile Arrow
+
+
+@functools.cache
+def accepted_bound() -> int:
+    expected = client.expect_reply(ACCEPTED, THINGS)
+    return client._reply_bound(len(ACCEPTED), expected, THINGS)
+
+
+def rows_reply(rows: bytes) -> bytes:
+    """``rows`` as the Arrow stream of a reply that is otherwise honest to ``ACCEPTED``."""
+    return messages(encode_spans(accepted().spans), b"", rows)
+
+
+@functools.cache
+def honest_batch() -> bytes:
+    return arrow_messages(parts(encode_reply(accepted(), ["id"]))[2])[1]
+
+
+def u32(data: bytes, at: int) -> int:
+    return int.from_bytes(data[at : at + 4], "little")
+
+
+def slot(meta: bytes, table: int, index: int) -> int:
+    """Where a flatbuffer field is. Written apart from the parent's reader, on purpose."""
+    vtable = table - int.from_bytes(meta[table : table + 4], "little", signed=True)
+    return table + int.from_bytes(meta[vtable + 4 + 2 * index : vtable + 6 + 2 * index], "little")
+
+
+def claiming(message: bytes, rows: int) -> bytes:
+    """A batch message whose batch and every field node claim ``rows`` rows."""
+    out = bytearray(message)
+    meta = metadata(message)
+    header = slot(meta, u32(meta, 0), 2)
+    batch = header + u32(meta, header)
+    struct.pack_into("<q", out, 8 + slot(meta, batch, 0), rows)
+    nodes = slot(meta, batch, 1)
+    vector = nodes + u32(meta, nodes)
+    for node in range(u32(meta, vector)):
+        struct.pack_into("<q", out, 8 + vector + 4 + 16 * node, rows)
+    return bytes(out)
+
+
+def offset_past(message: bytes, last: int, width: int) -> bytes:
+    """``message`` with the one offset ``last`` in its body moved far past the data."""
+    body = 8 + len(metadata(message))
+    found = message[body:]
+    honest = last.to_bytes(width, "little")
+    assert found.count(honest) == 1
+    at = body + found.index(honest)
+    far = (1 << (8 * width - 2)).to_bytes(width, "little")
+    return message[:at] + far + message[at + width :]
+
+
+def null_columns() -> bytes:
+    """P3: a schema of 230,000 null columns and no batch."""
+    schema = pa.schema([(f"c{n}", pa.null()) for n in range(230_000)])
+    return bytes(schema.serialize().to_pybytes()) + END
+
+
+def many_columns(after_own_schema: bool) -> bytes:
+    batch = pa.record_batch([pa.array([0])] * 20_000, names=[f"c{n}" for n in range(20_000)])
+    schema = arrow_schema(THINGS) if after_own_schema else batch.schema
+    return bytes(schema.serialize().to_pybytes() + batch.serialize().to_pybytes()) + END
+
+
+def own_schema(batch: bytes) -> bytes:
+    return bytes(arrow_schema(THINGS).serialize().to_pybytes()) + batch + END
+
+
+def large(name: str, kind: pa.DataType, last: int) -> bytes:
+    """``name`` as a 64-bit-offset column whose last offset points past its data."""
+    rows = accepted().rows
+    index = rows.schema.get_field_index(name)
+    rows = rows.cast(rows.schema.set(index, pa.field(name, kind)))
+    batch = offset_past(rows.to_batches()[0].serialize().to_pybytes(), last, 8)
+    return bytes(rows.schema.serialize().to_pybytes()) + batch + END
+
+
+def custom_metadata() -> bytes:
+    sink = pa.BufferOutputStream()
+    rows = accepted().rows
+    with pa.ipc.new_stream(sink, rows.schema) as writer:
+        tags = {f"k{n}": "v" * 100 for n in range(10_000)}
+        writer.write_batch(rows.to_batches()[0], custom_metadata=tags)
+    return bytes(sink.getvalue().to_pybytes())
+
+
+ARROW_CASES: dict[str, Callable[[], bytes]] = {
+    "P3 null columns": null_columns,
+    "many columns": lambda: many_columns(False),
+    "many in the batch": lambda: many_columns(True),
+    "huge length": lambda: own_schema(claiming(honest_batch(), 2**62)),
+    "large_string past its data": lambda: large("id", pa.large_string(), 6 * RECORDS),
+    "large_binary past its data": lambda: large("_lp_native_key", pa.large_binary(), 11 * RECORDS),
+    # In the parent's own schema, so only full validation finds it.
+    "string past its data": lambda: own_schema(offset_past(honest_batch(), 6 * RECORDS, 4)),
+    "custom metadata": custom_metadata,
+}
+
+
+@pytest.mark.parametrize("case", ARROW_CASES)
+def test_a_forged_arrow_stream_costs_no_more_than_an_honest_one(
+    growth: dict[str, tuple[str, int]], case: str
+) -> None:
+    """Each fits the reply bound, so it reaches the Arrow checks. P3 once grew the parent by
+    136.5 MB for 12 MB; the honest reply costs it about 40 MB, framing included.
+    """
+    outcome, grew = growth[case]
+    assert outcome == "DECODER_PROTOCOL"
+    assert grew <= 2 * growth["honest rows"][1], (grew, growth["honest rows"])
+
+
+@pytest.fixture(scope="module")
+def growth(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[str, int]]:
+    """Every reply above and the two honest ones, each handled in a process of its own.
+
+    They run a few at a time: a process's peak is its own, so they cannot disturb one another.
+    """
+    replies = {
+        "honest rejects": (encode_reply(REFERENCE.decode(REJECTED, THINGS), ["id"]), REJECTED),
+        "honest rows": (encode_reply(accepted(), ["id"]), ACCEPTED),
+    }
+    for name, (spans, rejects, _) in SPAN_CASES.items():
+        sent = honest_spans() if spans is None else spans()
+        replies[name] = (messages(sent, rejects, b""), REJECTED)
+    for name, rows in ARROW_CASES.items():
+        replies[name] = (rows_reply(rows()), ACCEPTED)
+        assert len(replies[name][0]) <= accepted_bound(), name
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        runs = {
+            name: pool.submit(measured, tmp_path_factory.mktemp("reply"), data, chunk)
+            for name, (data, chunk) in replies.items()
+        }
+        found = {name: run.result() for name, run in runs.items()}
+    assert found["honest rejects"][0] == found["honest rows"][0] == "ACCEPTED"
+    return found
 
 
 def test_fields_named_like_protocol_words_are_honest(tmp_path: Path) -> None:
@@ -1029,7 +1311,8 @@ def test_reprs_hold_no_values() -> None:
     chunk = record(entry_id=sentinel.encode(), description=sentinel.encode(), amount=b"987654321")
     result = decode(chunk, record(amount=b"x"))
     [frame, _] = iter_frames(chunk + record())
-    shown = [repr(frame), repr(result.spans[0]), repr(result), str(result)]
+    expected = client.expect_reply(chunk, SIM_GL)
+    shown = [repr(frame), repr(result.spans[0]), repr(result), str(result), repr(expected)]
     for text in shown:
         assert sentinel not in text
         assert "987654321" not in text
@@ -1037,3 +1320,4 @@ def test_reprs_hold_no_values() -> None:
     key_bytes = len(result.spans[0].native_key)
     assert shown[1] == f"RecordSpan(offset=0, length={len(chunk)}, key_bytes={key_bytes})"
     assert shown[2] == "DecodeResult(rows=1, spans=2, rejects=['AMOUNT_UNREPRESENTABLE'])"
+    assert shown[4] == "Expected(spans=1, fields=11)"
