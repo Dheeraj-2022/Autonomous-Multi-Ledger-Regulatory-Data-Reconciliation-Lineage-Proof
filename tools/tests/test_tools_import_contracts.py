@@ -67,7 +67,7 @@ def _canary(tmp_path: Path, files: dict[str, str], section: str = AGENT_SECTION)
 def test_real_contracts_are_all_kept() -> None:
     proc = _run(ROOT / ".importlinter", pythonpath=ROOT, cwd=ROOT)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "13 kept, 0 broken" in proc.stdout
+    assert "14 kept, 0 broken" in proc.stdout
     for contract in (
         "agents-no-db-drivers",
         "core-is-leaf",
@@ -82,6 +82,7 @@ def test_real_contracts_are_all_kept() -> None:
         "l01-driver-isolation",
         "l01-verify-standalone",
         "l01-no-llm",
+        "workflows-deterministic",
     ):
         assert _real_config().has_section(f"importlinter:contract:{contract}")
 
@@ -408,3 +409,33 @@ def test_l01_no_llm_bites_on_the_google_namespace(tmp_path: Path) -> None:
     planted = {"ledgerproof/ingestion/capture/leak.py": "import google.generativeai\n"}
     proc = _lint_l01(tmp_path, planted, L01_NO_LLM)
     _assert_broken(proc, "ledgerproof.ingestion.capture.leak -> google")
+
+
+WORKFLOWS = "importlinter:contract:workflows-deterministic"
+
+
+@pytest.mark.parametrize(
+    "imported",
+    ["ledgerproof.ingestion", "ledgerproof.lineage", "psycopg", "boto3", "duckdb", "socket"],
+)
+def test_workflows_deterministic_bites(tmp_path: Path, imported: str) -> None:
+    planted = {"ledgerproof/workflows/leak.py": f"import {imported}\n"}
+    proc = _lint_l01(tmp_path, planted, WORKFLOWS)
+    _assert_broken(proc, f"ledgerproof.workflows.leak -> {imported}")
+
+
+def test_workflows_deterministic_follows_indirect_imports(tmp_path: Path) -> None:
+    planted = {
+        "ledgerproof/workflows/leak.py": "import ledgerproof.core.db\n",
+        "ledgerproof/core/db.py": "import psycopg\n",
+    }
+    proc = _lint_l01(tmp_path, planted, WORKFLOWS)
+    _assert_broken(proc, "ledgerproof.core.db -> psycopg")
+
+
+def test_workflows_deterministic_passes_temporalio_and_core(tmp_path: Path) -> None:
+    planted = {
+        "ledgerproof/workflows/ok.py": "import temporalio.workflow\nimport ledgerproof.core\n"
+    }
+    proc = _lint_l01(tmp_path, planted, WORKFLOWS)
+    assert proc.returncode == 0, proc.stdout + proc.stderr

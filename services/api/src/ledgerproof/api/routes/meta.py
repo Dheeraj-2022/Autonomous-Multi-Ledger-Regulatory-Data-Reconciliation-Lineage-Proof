@@ -62,7 +62,11 @@ _UNAVAILABLE: Final = (
         id="ingestion",
         name="Ingestion and bi-temporal canonical store",
         available=False,
-        description="Not built. No data is ingested; no as-of reads exist.",
+        description=(
+            "Phase 1 only: a ledger close from the PostgreSQL connector is captured, proved"
+            " complete and sealed in a signed manifest that lpi-verify checks offline."
+            " Nothing is published and no as-of reads exist; this API reads none of it."
+        ),
         owning_layer="L01",
     ),
     Capability(

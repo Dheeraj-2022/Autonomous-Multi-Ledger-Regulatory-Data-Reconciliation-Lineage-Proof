@@ -208,6 +208,9 @@ def test_stack_only_files_lists_a_directory_and_a_file_that_exist() -> None:
     assert coverage_gate.stack_only_files("tools/gates/") == [
         "tools/gates/__init__.py",
         "tools/gates/l00.py",
+        "tools/gates/l01.py",
+        "tools/gates/l01_drive.py",
+        "tools/gates/l01_offline.py",
     ]
     assert coverage_gate.stack_only_files("tools/coverage_gate.py") == ["tools/coverage_gate.py"]
     assert coverage_gate.stack_only_files("tools/nope.py") == []
@@ -224,3 +227,29 @@ def test_main_reports_stack_only_modules_without_counting_them(
     )
     assert coverage_gate.main(["--report", str(path)]) == 0
     assert f"not counted here (gate-L01): {OBJECTS} 3/100" in capsys.readouterr().out
+
+
+def test_main_stack_only_holds_each_stack_only_module_to_90(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """gate-L01's step: the report of every L01 test, run together, against STACK_ONLY."""
+    monkeypatch.setattr(coverage_gate, "STRICT_FILES", ())
+    monkeypatch.setattr(coverage_gate, "STACK_ONLY", (OBJECTS,))
+    path = tmp_path / "coverage.json"
+    low = _report({"tools/x.py": _file(10, 0), OBJECTS: _file(100, 89)})
+    path.write_text(json.dumps(low), encoding="utf-8")
+    assert coverage_gate.main(["--report", str(path), "--stack-only"]) == 1
+    assert f"{OBJECTS}: stack-only module at 89/100" in capsys.readouterr().out
+    # The total is `make test`'s business: an uncovered module elsewhere does not count here.
+    high = _report({"tools/x.py": _file(10, 0), OBJECTS: _file(100, 90)})
+    path.write_text(json.dumps(high), encoding="utf-8")
+    assert coverage_gate.main(["--report", str(path), "--stack-only"]) == 0
+    assert "stack-only modules at >= 90%" in capsys.readouterr().out
+
+
+def test_main_rejects_strict_only_with_stack_only(tmp_path: Path) -> None:
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps(_report({})), encoding="utf-8")
+    with pytest.raises(SystemExit) as exited:
+        coverage_gate.main(["--report", str(path), "--stack-only", "--strict-only"])
+    assert exited.value.code == 2

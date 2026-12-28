@@ -238,3 +238,27 @@ forbidden_modules =
     transformers
     llama_cpp
     vllm
+
+[importlinter:contract:workflows-deterministic]
+name = I-4: workflow code imports no service package and no I/O driver; activities are called by name
+type = forbidden
+source_modules =
+    ledgerproof.workflows
+forbidden_modules =
+    ledgerproof.testing
+    ledgerproof.mcp_tools
+    ledgerproof.ingestion
+    ledgerproof.matcher
+    ledgerproof.investigator
+    ledgerproof.policy
+    ledgerproof.lineage
+    ledgerproof.api
+    psycopg
+    boto3
+    botocore
+    duckdb
+    pyarrow
+    httpx
+    requests
+    socket
+    subprocess

@@ -7,9 +7,11 @@
 # contain spaces and '&'.
 
 UV := uv run --frozen
+# gate-L01's phase (plan P6): a phase number, or all for every phase built so far.
+PHASE ?= all
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-integration-L01 pull-L01 up-L01 test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00 scale-L00
+.PHONY: help bootstrap fmt lint-host lint typecheck test test-integration test-integration-L01 pull-L01 up-L01 test-slow check pull up down nuke generate api workbench audit secrets-scan gate-L00 gate-L01 scale-L00
 
 help: ## list targets
 	$(UV) python -m tools.make_help Makefile
@@ -93,6 +95,9 @@ secrets-scan: ## gitleaks over the full git history (pinned, offline container, 
 
 gate-L00: ## L00 exit gate; writes out/gates/L00-report.json
 	$(UV) python -m tools.gates.l00
+
+gate-L01: ## L01 exit gate: make gate-L01 [PHASE=1]; writes out/gates/L01-report.json (needs the L01 stack images)
+	$(UV) python -m tools.gates.l01 gate --phase $(PHASE)
 
 scale-L00: ## L00 scale proof (CI only at 1M+): make scale-L00 SCALE_ARGS="--rows N --out DIR --report PATH [--verify] [--determinism]"
 	$(UV) python -m tools.scale run $(SCALE_ARGS)

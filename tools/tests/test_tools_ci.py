@@ -22,6 +22,7 @@ REQUIRED_JOBS = {
     "dependency-audit",
     "terraform",
     "gate-L00",
+    "gate-L01",
 }
 _USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<ref>\S+)(?P<comment>.*)$")
 _PINNED = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
@@ -151,6 +152,20 @@ def test_ci_gate_needs_static_and_test_and_uploads_the_report(
     assert upload["with"]["if-no-files-found"] == "error"
 
 
+def test_ci_l01_gate_runs_phase_1_on_the_l01_images_and_uploads_the_report(
+    workflow: dict[str, Any],
+) -> None:
+    gate = jobs(workflow)["gate-L01"]
+    assert gate["needs"] == ["static", "test"]
+    runs = [s.get("run") for s in steps(gate)]
+    assert runs.index("make bootstrap") < runs.index("make pull-L01")
+    assert runs.index("make pull-L01") < runs.index("make gate-L01 PHASE=1")
+    [upload] = [s for s in steps(gate) if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert upload["if"] == "always()"
+    assert upload["with"]["path"] == "out/gates/L01-report.json"
+    assert upload["with"]["if-no-files-found"] == "error"
+
+
 def test_ci_make_targets_exist(workflow: dict[str, Any]) -> None:
     documented = {name for name, _ in make_help.targets(ROOT / "Makefile")}
     matrix_targets = {
@@ -160,7 +175,7 @@ def test_ci_make_targets_exist(workflow: dict[str, Any]) -> None:
     for line in run_lines(workflow):
         words = _EXPRESSION.sub("", line).split()
         if words[:1] == ["make"]:
-            used.update(words[1:])
+            used.update(word for word in words[1:] if "=" not in word)  # VAR=value is no target
     assert len(used) > len(matrix_targets), "no make targets found: vacuous check"
     assert used <= documented, f"unknown make targets: {sorted(used - documented)}"
 

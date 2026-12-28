@@ -40,6 +40,21 @@ def test_api_capabilities_disclose_what_is_not_built(client: TestClient) -> None
     assert all(c["available"] is True for c in data["available"])
 
 
+def test_api_ingestion_says_what_phase_1_built_and_what_it_still_lacks(
+    client: TestClient,
+) -> None:
+    """L01 Phase 1 seals snapshots, but publishes nothing and serves no as-of read here."""
+    data = client.get("/api/v1/capabilities").json()["data"]
+    [ingestion] = [c for c in data["unavailable"] if c["id"] == "ingestion"]
+    assert ingestion["available"] is False
+    text = ingestion["description"]
+    assert not text.startswith("Not built")
+    assert "sealed" in text
+    assert "lpi-verify" in text
+    assert "Nothing is published" in text
+    assert "no as-of reads" in text
+
+
 @pytest.mark.parametrize("param", ["as_of_valid", "as_of_system"])
 def test_api_as_of_is_refused_not_ignored(client: TestClient, param: str) -> None:
     res = client.get(f"/api/v1/health?{param}=2026-12-20T00:00:00Z")

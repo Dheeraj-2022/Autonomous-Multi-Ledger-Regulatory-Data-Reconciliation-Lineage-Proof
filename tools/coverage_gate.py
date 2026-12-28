@@ -8,7 +8,7 @@
   prints them without counting them; ``gate-L01`` runs every L01 test together and holds each
   one to 90 % (``evaluate_stack_only``). A strict file can never be on this list.
 
-Usage: ``python -m tools.coverage_gate [--report coverage.json] [--strict-only]``
+Usage: ``python -m tools.coverage_gate [--report coverage.json] [--strict-only | --stack-only]``
 """
 
 from __future__ import annotations
@@ -61,6 +61,8 @@ STACK_ONLY: tuple[str, ...] = (
     f"{_INGESTION}/store/capture_store.py",
     f"{_INGESTION}/capture/pipeline.py",
     f"{_INGESTION}/capture/seal.py",
+    f"{_INGESTION}/activities.py",
+    "services/workflows/src/ledgerproof/workflows/ingest_run.py",
 )
 
 
@@ -172,13 +174,26 @@ def evaluate_stack_only(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.coverage_gate")
     parser.add_argument("--report", default="coverage.json")
-    parser.add_argument("--strict-only", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--strict-only", action="store_true")
+    scope.add_argument(
+        "--stack-only",
+        action="store_true",
+        help="gate-L01: hold each STACK_ONLY module to 90 %% on a report of every L01 test",
+    )
     args = parser.parse_args(argv)
     path = Path(args.report)
     if not path.is_file():
         print(f"coverage report not found: {path} (run `make test`)", file=sys.stderr)
         return 2
     report = json.loads(path.read_text(encoding="utf-8"))
+    if args.stack_only:
+        failures = evaluate_stack_only(report)
+        for failure in failures:
+            print(f"COVERAGE GATE FAIL: {failure}")
+        if not failures:
+            print(f"coverage gate: OK (stack-only modules at >= {MIN_TOTAL_PERCENT}%)")
+        return 1 if failures else 0
     failures = evaluate(report, strict_only=args.strict_only)
     for rel, summary in _summaries(report).items():
         if is_stack_only(rel, STACK_ONLY):

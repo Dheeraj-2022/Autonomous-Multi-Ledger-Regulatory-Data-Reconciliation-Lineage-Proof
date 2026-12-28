@@ -10,6 +10,8 @@ dependencies = [
     "duckdb==2.0.1",
     "jsonschema>=4.26.0",
     "ledgerproof-core",
+    # the ingest workflow's data types and activity names (identifiers only)
+    "ledgerproof-workflows",
     # binary: ships libpq, which Windows and slim images do not provide
     "psycopg[binary]==3.3.10",
     "pyarrow==26.0.1",
@@ -31,3 +33,4 @@ module-name = "ledgerproof.ingestion"
 
 [tool.uv.sources]
 ledgerproof-core = { workspace = true }
+ledgerproof-workflows = { workspace = true }
