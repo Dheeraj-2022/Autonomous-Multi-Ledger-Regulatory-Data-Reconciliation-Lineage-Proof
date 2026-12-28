@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.ledgerproof.invalid/l01/snapshot-manifest.v1.schema.json",
+  "title": "snapshot-manifest.v1",
+  "description": "The signed facts of one sealed Layer 01 snapshot (ADR-0009, docs/contracts/snapshot-manifest.v1.md). The signature covers \"lp/l01/manifest/1\\n\" followed by the RFC 8785 canonical bytes of this object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tenant_id", "legal_entity", "source_id", "ledger", "period", "close_epoch",
+    "snapshot_version", "supersedes", "prev_manifest_sha256", "cut", "status",
+    "acting_identity", "capture", "software", "batches", "release", "signing_key"
+  ],
+  "properties": {
+    "tenant_id": { "$ref": "#/$defs/text" },
+    "legal_entity": { "$ref": "#/$defs/text" },
+    "source_id": { "$ref": "#/$defs/text" },
+    "ledger": { "$ref": "#/$defs/text" },
+    "period": { "$ref": "#/$defs/text" },
+    "close_epoch": { "$ref": "#/$defs/positive" },
+    "snapshot_version": { "$ref": "#/$defs/positive" },
+    "supersedes": { "oneOf": [{ "$ref": "#/$defs/positive" }, { "type": "null" }] },
+    "prev_manifest_sha256": {
+      "description": "The previous manifest sealed for this tenant, entity and source; null for the first.",
+      "oneOf": [{ "$ref": "#/$defs/hex64" }, { "type": "null" }]
+    },
+    "cut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value", "strength"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/text" },
+        "value": { "$ref": "#/$defs/text" },
+        "strength": { "enum": ["SNAPSHOT", "QUIESCED", "HIGH_WATER"] }
+      }
+    },
+    "status": { "$ref": "#/$defs/verdict" },
+    "acting_identity": { "$ref": "#/$defs/identity" },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "$ref": "#/$defs/timestamp" },
+        "to": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "software": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connector", "decoder", "record_core"],
+      "properties": {
+        "connector": { "$ref": "#/$defs/text" },
+        "decoder": { "$ref": "#/$defs/text" },
+        "record_core": { "$ref": "#/$defs/text" }
+      }
+    },
+    "batches": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/batch" } },
+    "release": {
+      "description": "Who released a held snapshot and why. Phase 1 seals only COMPLETE, so null.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["by", "reason", "at"],
+          "properties": {
+            "by": { "$ref": "#/$defs/identity" },
+            "reason": { "$ref": "#/$defs/text" },
+            "at": { "$ref": "#/$defs/timestamp" }
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "signing_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "class"],
+      "properties": {
+        "id": { "$ref": "#/$defs/text" },
+        "class": { "enum": ["kms", "dev-key"] }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "^[ -~]{1,256}$" },
+    "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "positive": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$"
+    },
+    "verdict": { "enum": ["COMPLETE", "INCOMPLETE", "UNPROVABLE"] },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "subject"],
+      "properties": {
+        "kind": { "enum": ["user", "workload"] },
+        "subject": { "$ref": "#/$defs/text" }
+      }
+    },
+    "total": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_name", "independence", "legal_entity", "ledger", "period", "currency", "unscaled", "scale"],
+      "properties": {
+        "total_name": { "enum": ["debit", "credit", "line_count"] },
+        "independence": { "enum": ["LEDGER_BALANCE", "FILE_TRAILER", "SOURCE_AGGREGATE"] },
+        "legal_entity": { "$ref": "#/$defs/text" },
+        "ledger": { "$ref": "#/$defs/text" },
+        "period": { "$ref": "#/$defs/text" },
+        "currency": { "oneOf": [{ "type": "string", "pattern": "^[A-Z]{3}$" }, { "type": "null" }] },
+        "unscaled": {
+          "description": "A decimal integer string: a total has no upper bound.",
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]{0,79})$"
+        },
+        "scale": { "type": "integer", "minimum": 0, "maximum": 38 }
+      }
+    },
+    "batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object", "batch_key", "contract_version", "schema_fingerprint", "record_count",
+        "merkle_root", "capture_log_sha256", "typed", "completeness", "control_totals", "quarantined"
+      ],
+      "properties": {
+        "object": { "$ref": "#/$defs/text" },
+        "batch_key": { "$ref": "#/$defs/hex64" },
+        "contract_version": { "$ref": "#/$defs/positive" },
+        "schema_fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "record_count": { "$ref": "#/$defs/count" },
+        "merkle_root": { "$ref": "#/$defs/hex64" },
+        "capture_log_sha256": { "$ref": "#/$defs/hex64" },
+        "typed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decoder_version", "logical_sha256"],
+          "properties": {
+            "decoder_version": { "$ref": "#/$defs/text" },
+            "logical_sha256": { "$ref": "#/$defs/hex64" }
+          }
+        },
+        "completeness": { "$ref": "#/$defs/verdict" },
+        "control_totals": { "type": "array", "items": { "$ref": "#/$defs/total" } },
+        "quarantined": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}

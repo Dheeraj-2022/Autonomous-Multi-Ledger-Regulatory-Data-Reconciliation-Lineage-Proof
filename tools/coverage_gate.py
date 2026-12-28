@@ -43,6 +43,11 @@ STRICT_FILES: tuple[str, ...] = (
     "services/ingestion/src/ledgerproof/ingestion/store/crypto.py",
     "services/ingestion/src/ledgerproof/ingestion/store/kms.py",
     "services/ingestion/src/ledgerproof/ingestion/capture/totals.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/manifest.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/signing.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/bundle.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/landing.py",
+    "services/ingestion/src/ledgerproof/ingestion/proof/cli.py",
 )
 
 # A trailing "/" lists every Python file below that directory.
@@ -55,6 +60,7 @@ STACK_ONLY: tuple[str, ...] = (
     f"{_INGESTION}/store/settings.py",
     f"{_INGESTION}/store/capture_store.py",
     f"{_INGESTION}/capture/pipeline.py",
+    f"{_INGESTION}/capture/seal.py",
 )
 
 

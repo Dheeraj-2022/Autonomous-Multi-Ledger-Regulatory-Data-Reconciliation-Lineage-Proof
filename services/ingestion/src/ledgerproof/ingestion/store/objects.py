@@ -39,6 +39,7 @@ _PRECONDITION_FAILED: Final = 412
 _GET_DEADLINE_S: Final = 300  # for a whole object; one stalled read adds at most its timeout
 _READ_PART_BYTES: Final = 64 * 1024
 _LIST_PAGE: int = 1000
+_HEX64: Final = 64
 _LIST_PAGES: Final = 10  # a position with more versions than this is not a landing zone
 
 
@@ -224,13 +225,31 @@ def typed_object_key(scope: BatchScope, seq: int) -> str:
     return _object_key(scope, seq, "typed")
 
 
-def _object_key(scope: BatchScope, seq: int, folder: str) -> str:
+def capture_log_key(scope: BatchScope) -> str:
+    """The batch's capture log, written when its snapshot is sealed."""
+    return f"{_batch_folder(scope)}/capture-log"
+
+
+def manifest_object_key(tenant: str, entity: str, source: str, manifest_sha256: str) -> str:
+    """A signed manifest, stored under its own hash before its snapshot row is written."""
+    if not all(is_safe_identifier(part) for part in (tenant, entity, source)):
+        raise IngestError(ReasonCode.IDENTIFIER_UNSAFE)
+    if not (len(manifest_sha256) == _HEX64 and set(manifest_sha256) <= set("0123456789abcdef")):
+        raise IngestError(ReasonCode.CAPTURE_INCONSISTENT)
+    return "/".join((tenant, entity, source, "manifests", manifest_sha256))
+
+
+def _batch_folder(scope: BatchScope) -> str:
     parts = (scope.tenant, scope.entity, scope.source, scope.ledger, scope.object)
     if not all(is_safe_identifier(part) for part in parts):
         raise IngestError(ReasonCode.IDENTIFIER_UNSAFE)
+    return "/".join((*parts, f"b-{batch_key(scope).hex()[:32]}"))
+
+
+def _object_key(scope: BatchScope, seq: int, folder: str) -> str:
     if type(seq) is not int or not 0 <= seq < _SEQ_LIMIT:
         raise IngestError(ReasonCode.CHUNK_POSITION_INVALID)
-    return "/".join((*parts, f"b-{batch_key(scope).hex()[:32]}", folder, f"{seq:010d}"))
+    return "/".join((_batch_folder(scope), folder, f"{seq:010d}"))
 
 
 def new_wrapped_data_key(kms: Kms) -> bytes:

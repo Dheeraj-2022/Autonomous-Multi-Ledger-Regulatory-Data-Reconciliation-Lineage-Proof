@@ -73,6 +73,7 @@ __all__ = [
     "Capture",
     "Progress",
     "RunSpec",
+    "batch_scope",
     "capture_run",
     "decode_chunk",
     "extract_next",
@@ -176,7 +177,8 @@ def _abandon(capture: Capture, run: RunKey) -> None:
     _advance(capture, run, RunState.ABANDONED)
 
 
-def _scope(capture: Capture, run: RunKey, obj: str, cut: Cut) -> BatchScope:
+def batch_scope(capture: Capture, run: RunKey, obj: str, cut: Cut) -> BatchScope:
+    """What a batch of the run reads: its key, salts, object names and data key follow."""
     spec = capture.store.run_spec(run)
     return BatchScope(
         tenant=capture.store.tenant,
@@ -251,13 +253,20 @@ def pin(capture: Capture, run: RunKey, *, deadline: datetime) -> Cut:
         cut = capture.store.record_cut(run, acquired, valid_from=capture.clock.now())
         if cut != acquired:  # another attempt kept its cut first
             capture.source.release_cut(acquired)
-    offered = capture.source.capabilities().totals_objects
+    capabilities = capture.source.capabilities()
+    capture.store.record_software(
+        run,
+        connector=f"{capabilities.connector}/{capabilities.version}",
+        record_core=capture.decoder,
+        valid_from=capture.clock.now(),
+    )
+    offered = capabilities.totals_objects
     batches: list[CanonicalValue] = []
     for obj in sorted(capture.contracts):
         contract = capture.contracts[obj]
         record = BatchRecord(
             object_name=obj,
-            batch_key=batch_key(_scope(capture, run, obj, cut)),
+            batch_key=batch_key(batch_scope(capture, run, obj, cut)),
             contract_version=contract.version,
             schema_fingerprint=contract.fingerprint,
             wrapped_dek=new_wrapped_data_key(capture.kms),
@@ -320,7 +329,7 @@ def extract_next(capture: Capture, run: RunKey, obj: str, *, deadline: datetime)
     if not spans:
         return _end_batch(capture, run, obj=obj, batch=batch, cut=cut, chunks=seq, records=first)
 
-    scope = _scope(capture, run, obj, cut)
+    scope = batch_scope(capture, run, obj, cut)
     raw = chunk.data
     stored = land_chunk(
         capture.objects,
@@ -474,7 +483,7 @@ def decode_chunk(
         return _record_decoded(capture, run, obj, decoded, hold)
 
     totals = captured_totals(result.rows, contract)
-    scope = _scope(capture, run, obj, _cut(capture, run))
+    scope = batch_scope(capture, run, obj, _cut(capture, run))
     key = typed_object_key(scope, seq)
     version = _land_typed(capture, key, typed=typed, dek=dek, batch=batch.batch_key, seq=seq)
     rejects = [

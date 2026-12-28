@@ -18,6 +18,10 @@ dependencies = [
     "temporalio==1.38.0",
 ]
 
+[project.scripts]
+# The offline proof checker an auditor runs (docs/contracts/proof-bundle.v1.md).
+lpi-verify = "ledgerproof.ingestion.proof.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"

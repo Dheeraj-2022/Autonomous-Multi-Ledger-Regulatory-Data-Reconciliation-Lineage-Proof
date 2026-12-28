@@ -239,6 +239,25 @@ SEEDS: Mapping[str, Mapping[str, object]] = {
         "quarantined": 0,
         "verdict_json": b"{}",
     },
+    # 0003_seal.sql
+    "ingest.run_software": {
+        "run_id": "r-1",
+        "connector": "postgresql/1",
+        "record_core": "python-reference/1",
+    },
+    "ingest.snapshot_object": {
+        "run_id": "r-1",
+        "manifest_sha256": HEX,
+        "object_key": "t/IN01/sim_gl/manifests/" + HEX,
+        "version_id": "v-3",
+    },
+    "ingest.batch_seal": {
+        "run_id": "r-1",
+        "batch_key": HEX,
+        "capture_log_sha256": HEX,
+        "log_key": "t/IN01/sim_gl/GL/journal/b-ab/capture-log",
+        "log_version": "v-4",
+    },
 }
 
 
@@ -907,7 +926,7 @@ def test_migrate_refuses_an_applied_file_that_changed(tmp_path: Path) -> None:
 
 def test_a_failing_migration_leaves_nothing_behind(tmp_path: Path) -> None:
     directory = migration_copy(tmp_path)
-    (directory / "0003_broken.sql").write_text(
+    (directory / "9999_broken.sql").write_text(
         "CREATE TABLE ingest.half_done (x int);\nSELECT 1 FROM ingest.no_such_table;\n",
         encoding="utf-8",
     )
@@ -915,7 +934,7 @@ def test_a_failing_migration_leaves_nothing_behind(tmp_path: Path) -> None:
     with pytest.raises(IngestError) as caught:
         migrate(dsn("ingest_owner"), directory=directory)
     assert caught.value.code is ReasonCode.MIGRATION_FAILED
-    assert caught.value.ids == {"migration": "0003_broken.sql", "sqlstate": "42P01"}
+    assert caught.value.ids == {"migration": "9999_broken.sql", "sqlstate": "42P01"}
     assert applied() == before
     assert "ingest.half_done" not in tables()
 
@@ -1107,6 +1126,9 @@ def test_a_parent_of_another_tenant_or_entity_does_not_count(tenant: TenantId, t
         fresh["run_id"] = new_run(tenant).run_id  # a run with no event yet
     if table == "ingest.batch":
         fresh["object_name"] = "other"
+    if table == "ingest.snapshot":  # 0003: one snapshot per run, per manifest, per predecessor
+        fresh.update(run_id=new_run(tenant).run_id, manifest_sha256="ef" * 32)
+        fresh["prev_manifest_sha256"] = "12" * 32
     for writer, changes in ((other, {}), (tenant, {"legal_entity": "US01"})):
         with (
             pytest.raises(psycopg.errors.ForeignKeyViolation),
@@ -1117,11 +1139,17 @@ def test_a_parent_of_another_tenant_or_entity_does_not_count(tenant: TenantId, t
 
 def test_a_snapshot_cannot_name_another_epoch_than_its_run(tenant: TenantId) -> None:
     seed_every_table(tenant)
+    fresh = {  # 0003: keys no seeded snapshot holds, so only the epoch link can refuse it
+        "run_id": new_run(tenant).run_id,
+        "manifest_sha256": "ef" * 32,
+        "prev_manifest_sha256": "12" * 32,
+    }
+    row = row_of("ingest.snapshot", tenant, period="2026-12", **fresh)
     with (
         pytest.raises(psycopg.errors.ForeignKeyViolation),
         session("ingest_app", tenant) as app,
     ):
-        insert(app, "ingest.snapshot", row_of("ingest.snapshot", tenant, period="2026-12"))
+        insert(app, "ingest.snapshot", row)
 
 
 def test_an_event_for_an_unknown_run_is_refused_by_reason_code(tenant: TenantId) -> None:
@@ -1228,7 +1256,7 @@ def test_migrate_refuses_a_history_that_does_not_match(
         (directory / "0001_ingest.sql").unlink()
     else:
         (directory / name).write_text("CREATE TABLE ingest.early (x int);\n", encoding="utf-8")
-    (directory / "0003_next.sql").write_text("CREATE TABLE ingest.next (x int);\n", "utf-8")
+    (directory / "9999_next.sql").write_text("CREATE TABLE ingest.next (x int);\n", "utf-8")
     before = applied()
     with pytest.raises(IngestError) as caught:
         migrate(dsn("ingest_owner"), directory=directory)

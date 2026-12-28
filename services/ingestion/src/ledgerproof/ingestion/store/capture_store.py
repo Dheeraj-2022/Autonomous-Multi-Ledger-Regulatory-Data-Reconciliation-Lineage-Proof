@@ -121,6 +121,40 @@ class Quarantine:
     contract_version: int
 
 
+@dataclass(frozen=True, slots=True)
+class SnapshotRef:
+    """A sealed snapshot and where its signed manifest is stored."""
+
+    manifest_sha256: str
+    object_key: str
+    version_id: str
+    snapshot_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class BatchSeal:
+    batch_key: bytes
+    capture_log_sha256: str
+    log_key: str
+    log_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class SealRecord:
+    """What one seal writes. ``supersedes`` and ``prev_manifest_sha256`` are what the sealer
+    saw; the write is refused if either changed since (``SEAL_CONFLICT``).
+    """
+
+    spec: RunSpec
+    snapshot_version: int
+    supersedes: int | None
+    manifest_sha256: str
+    prev_manifest_sha256: str | None
+    object_key: str
+    version_id: str
+    batches: tuple[BatchSeal, ...]
+
+
 def _hex(value: bytes) -> str:
     return value.hex()
 
@@ -541,6 +575,179 @@ class CaptureStore(MetadataStore):
             verdict_json=bytes(body),
         )
 
+    # ---------------------------------------------------------------- software and timing
+
+    def record_software(
+        self, run: RunKey, *, connector: str, record_core: str, valid_from: datetime
+    ) -> None:
+        """The connector and record core a run used, recorded once when it is pinned."""
+        row = {
+            "legal_entity": run.legal_entity,
+            "run_id": run.run_id,
+            "connector": connector,
+            "record_core": record_core,
+            "valid_from": aware(valid_from),
+        }
+        self._write("ingest.run_software", row, ["run_id"])
+
+    def software(self, run: RunKey) -> tuple[str, str] | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT connector, record_core FROM ingest.run_software WHERE run_id = %s",
+                (run.run_id,),
+            ).fetchone()
+        return None if row is None else (str(row[0]), str(row[1]))
+
+    def capture_window(self, run: RunKey) -> tuple[datetime, datetime]:
+        """From the cut's recording to the last batch proof: the capture the manifest signs."""
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT (SELECT valid_from FROM ingest.run_cut WHERE run_id = %s),"
+                " (SELECT max(valid_from) FROM ingest.batch_proof WHERE run_id = %s)",
+                (run.run_id, run.run_id),
+            ).fetchone()
+        if row is None or row[0] is None or row[1] is None:
+            raise IngestError(ReasonCode.CAPTURE_INCONSISTENT, run_id=run.run_id)
+        return row[0], row[1]
+
+    # ---------------------------------------------------------------- snapshots
+
+    def snapshot_of(self, run: RunKey) -> SnapshotRef | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT s.manifest_sha256, o.object_key, o.version_id, s.snapshot_version"
+                " FROM ingest.snapshot AS s JOIN ingest.snapshot_object AS o"
+                " ON o.tenant_id = s.tenant_id AND o.run_id = s.run_id WHERE s.run_id = %s",
+                (run.run_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return SnapshotRef(str(row[0]), str(row[1]), str(row[2]), int(row[3]))
+
+    def batch_seals(self, run: RunKey) -> list[BatchSeal]:
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT batch_key, capture_log_sha256, log_key, log_version FROM ingest.batch_seal"
+                " WHERE run_id = %s ORDER BY batch_key",
+                (run.run_id,),
+            ).fetchall()
+        return [BatchSeal(bytes.fromhex(k), str(d), str(key), str(v)) for k, d, key, v in rows]
+
+    def chain_head(self, legal_entity: str, source_id: str) -> str | None:
+        """The last manifest sealed for this entity and source: the one nothing follows."""
+        with self._transaction() as connection:
+            return self._head(connection, legal_entity, source_id)
+
+    def latest_version(self, spec: RunSpec) -> int | None:
+        """The highest snapshot version of the run's close, if any was sealed."""
+        with self._transaction() as connection:
+            return self._latest(connection, spec)
+
+    def _head(
+        self, connection: psycopg.Connection, legal_entity: str, source_id: str
+    ) -> str | None:
+        rows = connection.execute(
+            "SELECT s.manifest_sha256 FROM ingest.snapshot AS s"
+            " WHERE s.legal_entity = %s AND s.source_id = %s AND NOT EXISTS ("
+            " SELECT 1 FROM ingest.snapshot AS n WHERE n.tenant_id = s.tenant_id"
+            " AND n.legal_entity = s.legal_entity AND n.source_id = s.source_id"
+            " AND n.prev_manifest_sha256 = s.manifest_sha256)",
+            (legal_entity, source_id),
+        ).fetchall()
+        if len(rows) > 1:  # the unique successor index makes this impossible
+            raise IngestError(ReasonCode.CAPTURE_INCONSISTENT, source=source_id)
+        return str(rows[0][0]) if rows else None
+
+    def _latest(self, connection: psycopg.Connection, spec: RunSpec) -> int | None:
+        row = connection.execute(
+            "SELECT max(snapshot_version) FROM ingest.snapshot WHERE legal_entity = %s"
+            " AND source_id = %s AND ledger = %s AND period = %s AND close_epoch = %s",
+            (spec.run.legal_entity, spec.source_id, spec.ledger, spec.period, spec.close_epoch),
+        ).fetchone()
+        return None if row is None or row[0] is None else int(row[0])
+
+    def record_seal(
+        self, run: RunKey, seal: SealRecord, *, seq: int, valid_from: datetime, audit: AuditEvent
+    ) -> None:
+        """The snapshot, its manifest's location, each batch's capture log, the audit entry and
+        the ``SEALED`` event: one transaction. Seals of one source are serialised, and each
+        must extend the chain it read: otherwise ``SEAL_CONFLICT`` and nothing is written.
+        """
+        spec = seal.spec
+        moment = aware(valid_from)
+        lock = f"lp/l01/seal/{self._tenant}/{run.legal_entity}/{spec.source_id}"
+        with self._transaction() as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock,))
+            if (
+                self._head(connection, run.legal_entity, spec.source_id)
+                != seal.prev_manifest_sha256
+                or self._latest(connection, spec) != seal.supersedes
+            ):
+                raise IngestError(ReasonCode.SEAL_CONFLICT, run_id=run.run_id)
+            common = {
+                "tenant_id": self._tenant,
+                "legal_entity": run.legal_entity,
+                "run_id": run.run_id,
+            }
+            rows: list[tuple[str, dict[str, object]]] = [
+                (
+                    "ingest.snapshot",
+                    {
+                        **common,
+                        "source_id": spec.source_id,
+                        "ledger": spec.ledger,
+                        "period": spec.period,
+                        "close_epoch": spec.close_epoch,
+                        "snapshot_version": seal.snapshot_version,
+                        "supersedes": seal.supersedes,
+                        "manifest_sha256": seal.manifest_sha256,
+                        "prev_manifest_sha256": seal.prev_manifest_sha256,
+                        "valid_from": moment,
+                    },
+                ),
+                (
+                    "ingest.snapshot_object",
+                    {
+                        **common,
+                        "manifest_sha256": seal.manifest_sha256,
+                        "object_key": seal.object_key,
+                        "version_id": seal.version_id,
+                        "valid_from": moment,
+                    },
+                ),
+                *(
+                    (
+                        "ingest.batch_seal",
+                        {
+                            **common,
+                            "batch_key": _hex(b.batch_key),
+                            "capture_log_sha256": b.capture_log_sha256,
+                            "log_key": b.log_key,
+                            "log_version": b.log_version,
+                            "valid_from": moment,
+                        },
+                    )
+                    for b in seal.batches
+                ),
+                (
+                    "ingest.run_event",
+                    {**common, "seq": seq, "state": RunState.SEALED.value, "valid_from": moment},
+                ),
+            ]
+            try:
+                for table, row in rows:
+                    connection.execute(
+                        sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+                            sql.Identifier(*table.split(".")),
+                            sql.SQL(", ").join(map(sql.Identifier, row)),
+                            sql.SQL(", ").join(sql.Placeholder() * len(row)),
+                        ),
+                        list(row.values()),
+                    )
+            except psycopg.errors.UniqueViolation:
+                raise IngestError(ReasonCode.SEAL_CONFLICT, run_id=run.run_id) from None
+            self._audit(connection, audit)
+
 
 def _blob(value: object) -> bytes:
     if not isinstance(value, bytes | bytearray | memoryview):
@@ -590,10 +797,13 @@ __all__ = [
     "AuditEvent",
     "BatchEnd",
     "BatchRecord",
+    "BatchSeal",
     "CaptureStore",
     "DecodedRecord",
     "LandedRecord",
     "ProofRecord",
     "Quarantine",
     "RunSpec",
+    "SealRecord",
+    "SnapshotRef",
 ]
