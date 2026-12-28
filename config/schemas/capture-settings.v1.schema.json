@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "capture-settings.v1",
+  "description": "Layer 01 capture limits. Recorded with every run. The caps bound what one source reply and one decode may cost the trusted parent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "max_records_per_chunk": {
+      "description": "Records asked of the source per chunk, and the most a reply may hold.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50000
+    },
+    "max_chunk_bytes": {
+      "description": "The most bytes one source reply may hold. 64 MiB is the framing limit.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 67108864
+    },
+    "decode_attempts": {
+      "description": "Tries per chunk before a decoder timeout or crash quarantines it.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "decode_backoff_s": {
+      "description": "Seconds before the second try; doubled for each later one.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60
+    },
+    "retention_days": {
+      "description": "How long a landed object stays locked. The bank sets production retention.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 36500
+    }
+  }
+}

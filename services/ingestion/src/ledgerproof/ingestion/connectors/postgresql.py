@@ -397,11 +397,14 @@ class PostgresConnector:
     # ---------------------------------------------------------------- the protocol
 
     def capabilities(self) -> base.Capabilities:
+        ledger = ObjectName(self.config.ledger_object)
         return base.Capabilities(
             connector="postgresql",
             version="1",
             objects=tuple(self._contracts),
             cut_strength=CutStrength.SNAPSHOT,
+            # The count and balance queries run for this object, so an empty answer is a zero.
+            totals_objects=(ledger,) if ledger in self._contracts else (),
         )
 
     def health(self) -> base.Health:

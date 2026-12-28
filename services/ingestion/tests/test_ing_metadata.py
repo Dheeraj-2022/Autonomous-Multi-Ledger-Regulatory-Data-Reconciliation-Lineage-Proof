@@ -175,6 +175,70 @@ SEEDS: Mapping[str, Mapping[str, object]] = {
         "vault_ref": "vault/1",
         "contract_version": 1,
     },
+    # 0002_capture.sql
+    "ingest.run_cut": {
+        "run_id": "r-1",
+        "cut_kind": "pg_snapshot",
+        "cut_value": "00000003-0000001B-1@7000000000000000001:ab",
+        "cut_strength": "SNAPSHOT",
+    },
+    "ingest.batch_capture": {
+        "run_id": "r-1",
+        "batch_key": HEX,
+        "object_name": "journal",
+        "contract_version": 1,
+        "schema_fingerprint": "sha256:" + HEX,
+        "wrapped_dek": bytes(40),
+        "kms_key_id": "dev-0123456789abcdef",
+        "kms_key_class": "dev-key",
+        "totals_offered": True,
+    },
+    "ingest.chunk_capture": {
+        "run_id": "r-1",
+        "batch_key": HEX,
+        "seq": 0,
+        "chunk_key": HEX,
+        "first_pos": 0,
+        "record_count": 1,
+        "last_key_sealed": bytes(33),
+        "object_key": "t/IN01/sim_gl/GL/journal/b-ab/chunks/0000000000",
+        "version_id": "v-1",
+        "ciphertext_length": 42,
+    },
+    "ingest.batch_end": {
+        "run_id": "r-1",
+        "batch_key": HEX,
+        "chunk_count": 1,
+        "record_count": 1,
+        "control_totals": b"[]",
+    },
+    "ingest.chunk_decode": {
+        "run_id": "r-1",
+        "batch_key": HEX,
+        "seq": 0,
+        "outcome": "DECODED",
+        "record_count": 1,
+        "row_count": 1,
+        "reject_count": 0,
+        "rejects": b"[]",
+        "leaf_hashes": bytes(32),
+        "typed_key": "t/IN01/sim_gl/GL/journal/b-ab/typed/0000000000",
+        "typed_version": "v-2",
+        "captured_totals": b"[]",
+        "decoder": "python-reference/1",
+    },
+    "ingest.batch_proof": {
+        "run_id": "r-1",
+        "batch_key": HEX,
+        "record_count": 1,
+        "merkle_root": HEX,
+        "verdict": "COMPLETE",
+        "reason": "MATCHED",
+        "grade": "LEDGER_BALANCE",
+        "rejected": 0,
+        "quarantined": 0,
+        "verdict_json": b"{}",
+    },
 }
 
 
@@ -843,7 +907,7 @@ def test_migrate_refuses_an_applied_file_that_changed(tmp_path: Path) -> None:
 
 def test_a_failing_migration_leaves_nothing_behind(tmp_path: Path) -> None:
     directory = migration_copy(tmp_path)
-    (directory / "0002_broken.sql").write_text(
+    (directory / "0003_broken.sql").write_text(
         "CREATE TABLE ingest.half_done (x int);\nSELECT 1 FROM ingest.no_such_table;\n",
         encoding="utf-8",
     )
@@ -851,7 +915,7 @@ def test_a_failing_migration_leaves_nothing_behind(tmp_path: Path) -> None:
     with pytest.raises(IngestError) as caught:
         migrate(dsn("ingest_owner"), directory=directory)
     assert caught.value.code is ReasonCode.MIGRATION_FAILED
-    assert caught.value.ids == {"migration": "0002_broken.sql", "sqlstate": "42P01"}
+    assert caught.value.ids == {"migration": "0003_broken.sql", "sqlstate": "42P01"}
     assert applied() == before
     assert "ingest.half_done" not in tables()
 
@@ -1164,7 +1228,7 @@ def test_migrate_refuses_a_history_that_does_not_match(
         (directory / "0001_ingest.sql").unlink()
     else:
         (directory / name).write_text("CREATE TABLE ingest.early (x int);\n", encoding="utf-8")
-    (directory / "0002_next.sql").write_text("CREATE TABLE ingest.next (x int);\n", "utf-8")
+    (directory / "0003_next.sql").write_text("CREATE TABLE ingest.next (x int);\n", "utf-8")
     before = applied()
     with pytest.raises(IngestError) as caught:
         migrate(dsn("ingest_owner"), directory=directory)

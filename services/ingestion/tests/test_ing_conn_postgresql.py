@@ -462,6 +462,9 @@ def test_describe_health_capabilities_and_close_status() -> None:
     source = connector()
     assert source.capabilities().objects == (LINES,)
     assert source.capabilities().cut_strength is CutStrength.SNAPSHOT
+    # Only the ledger object has the source's own figures; another object states none.
+    assert source.capabilities().totals_objects == (LINES,)
+    assert connector((contract_of("t_other"),)).capabilities().totals_objects == ()
     assert source.health().ok
     described = source.describe(LINES)
     assert [column.name for column in described.columns] == COLUMNS

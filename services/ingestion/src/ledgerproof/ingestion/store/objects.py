@@ -216,12 +216,21 @@ def chunk_object_key(scope: BatchScope, seq: int) -> str:
 
     The cut is inside the batch key; its raw value is not in the path.
     """
+    return _object_key(scope, seq, "chunks")
+
+
+def typed_object_key(scope: BatchScope, seq: int) -> str:
+    """The typed Parquet of chunk ``seq``, beside the chunk under the same batch."""
+    return _object_key(scope, seq, "typed")
+
+
+def _object_key(scope: BatchScope, seq: int, folder: str) -> str:
     parts = (scope.tenant, scope.entity, scope.source, scope.ledger, scope.object)
     if not all(is_safe_identifier(part) for part in parts):
         raise IngestError(ReasonCode.IDENTIFIER_UNSAFE)
     if type(seq) is not int or not 0 <= seq < _SEQ_LIMIT:
         raise IngestError(ReasonCode.CHUNK_POSITION_INVALID)
-    return "/".join((*parts, f"b-{batch_key(scope).hex()[:32]}", "chunks", f"{seq:010d}"))
+    return "/".join((*parts, f"b-{batch_key(scope).hex()[:32]}", folder, f"{seq:010d}"))
 
 
 def new_wrapped_data_key(kms: Kms) -> bytes:

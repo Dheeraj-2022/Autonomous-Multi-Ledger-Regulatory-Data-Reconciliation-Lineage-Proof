@@ -25,6 +25,11 @@ def merkle_root(entries: Iterable[bytes]) -> bytes:
     return _tree_head(map(leaf_hash, entries))
 
 
+def tree_head(leaf_hashes: Iterable[bytes]) -> bytes:
+    """The same root from leaf hashes already made, in order, read once."""
+    return _tree_head(leaf_hashes)
+
+
 def inclusion_path(leaf_hashes: Sequence[bytes], index: int) -> list[bytes]:
     """The sibling hashes from leaf ``index`` up to the root (RFC 9162 section 2.1.3.1)."""
     if not 0 <= index < len(leaf_hashes):

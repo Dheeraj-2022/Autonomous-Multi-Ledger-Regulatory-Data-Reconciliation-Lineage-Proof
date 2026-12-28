@@ -1,0 +1,12 @@
+# Layer 01 capture limits (config/schemas/capture-settings.v1.schema.json). Omitted keys take the
+# defaults of ledgerproof.ingestion.capture.chunks.CaptureSettings, which are written out here.
+version: 1
+# The PostgreSQL connector serves at most 10,000 records per read.
+max_records_per_chunk: 10000
+# 16 MiB: the parent's own framing of a reply stays near 15 MB, and 10,000 records decode in
+# about 1.4 s at ~135 microseconds each, far inside the 120 s decoder timeout.
+max_chunk_bytes: 16777216
+decode_attempts: 3
+decode_backoff_s: 2
+# Local and CI only. Production retention and legal holds are the bank's decision.
+retention_days: 1

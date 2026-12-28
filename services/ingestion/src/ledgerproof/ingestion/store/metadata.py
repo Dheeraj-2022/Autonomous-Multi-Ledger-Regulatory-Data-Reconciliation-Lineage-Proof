@@ -60,7 +60,7 @@ class RunVersion:
     system_to: datetime | None
 
 
-def _aware(moment: datetime) -> datetime:
+def aware(moment: datetime) -> datetime:
     """A time without a zone would be read in the server's zone: refuse it."""
     if moment.utcoffset() is None:
         raise IngestError(ReasonCode.TIMESTAMP_NOT_AWARE)
@@ -103,7 +103,7 @@ class MetadataStore:
             checked_identifier(run.run_id),
             seq,
             state.value,
-            _aware(valid_from),
+            aware(valid_from),
         )
         with self._transaction() as connection:
             try:
@@ -141,7 +141,7 @@ class MetadataStore:
             content_sha256.hex(),
             record_count,
             byte_count,
-            _aware(valid_from),
+            aware(valid_from),
         )
         with self._transaction() as connection:
             cursor = connection.execute(
@@ -169,8 +169,8 @@ class MetadataStore:
         """The run's latest event that was both in effect and recorded by the times given."""
         parameters = (
             checked_identifier(run.run_id),
-            _aware(as_of_valid),
-            _aware(as_of_system),
+            aware(as_of_valid),
+            aware(as_of_system),
             checked_identifier(run.legal_entity),
         )
         with self._transaction() as connection:

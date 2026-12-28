@@ -21,10 +21,15 @@ class _Model(BaseModel):
 
 
 class Capabilities(_Model):
+    """``totals_objects`` are the objects whose own figures the source states, even if none:
+    for them an empty answer means "nothing there", not "no figures offered".
+    """
+
     connector: str
     version: str
     objects: tuple[ObjectName, ...]
     cut_strength: CutStrength
+    totals_objects: tuple[ObjectName, ...] = ()
 
 
 class Health(_Model):
