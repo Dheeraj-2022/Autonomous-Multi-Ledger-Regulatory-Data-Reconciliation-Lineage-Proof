@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import Final, TypeVar
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, TemporalError
@@ -51,9 +51,10 @@ NOT_OPENED: Final = "NOT_OPENED"
 _ENDED: Final = frozenset(
     {RunState.ABANDONED, RunState.FAILED, RunState.HELD, RunState.SEALED, RunState.PUBLISHED}
 )
+_T = TypeVar("_T")
 
 
-def _translated[T](call: Callable[[], T]) -> T:
+def _translated(call: Callable[[], _T]) -> _T:  # noqa: UP047 -- semgrep cannot read PEP 695
     """Run one step; a failure leaves as its reason code, never as text from a source."""
     try:
         return call()

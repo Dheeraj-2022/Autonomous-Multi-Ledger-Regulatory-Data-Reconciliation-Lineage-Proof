@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Final
+from typing import Final, TypeVar
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -59,10 +59,11 @@ MAX_STEPS_PER_OBJECT: Final = 10_000
 _STEP_TIMEOUT: Final = timedelta(minutes=10)
 _RETRY: Final = RetryPolicy(
     initial_interval=timedelta(seconds=1),
-    backoff_coefficient=2.0,
+    # backoff doubles: Temporal's default coefficient (a float, banned from these paths)
     maximum_interval=timedelta(seconds=30),
     maximum_attempts=6,
 )
+_T = TypeVar("_T")  # not PEP 695: semgrep cannot read it (tools/tests/test_tools_syntax_guard)
 _COMPLETE: Final = "COMPLETE"
 
 
@@ -138,8 +139,8 @@ class IngestRunWorkflow:
         state = await self._step(FAIL_RUN, ref, result_type=str)
         return RunOutcome(ref.run_id, state, "", "", reason)
 
-    async def _step[T](self, name: str, *args: object, result_type: type[T]) -> T:
-        result: T = await workflow.execute_activity(
+    async def _step(self, name: str, *args: object, result_type: type[_T]) -> _T:
+        result: _T = await workflow.execute_activity(
             name,
             args=list(args),
             result_type=result_type,
