@@ -6,6 +6,7 @@ Not a mock: what the tests exercise is the host, its client and the conformance 
 
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import sys
@@ -18,14 +19,26 @@ from ledgerproof.ingestion.states import CutStrength, Independence
 from ledgerproof.ingestion.types import ObjectName
 
 FACTORY = "test:rows"
-_ROWS = [(f"k{number:02d}".encode(), b"1.10" if number % 2 else None) for number in range(9)]
+_SMALL_PAGE = 2  # conformance's small page: the defects below show only there
+
+
+def _rows(count: int) -> list[tuple[bytes, bytes | None]]:
+    width = max(2, len(str(count - 1)))
+    return [(f"k{n:0{width}d}".encode(), b"1.10" if n % 2 else None) for n in range(count)]
 
 
 class RowsConnector:
     def __init__(self, config: str) -> None:
-        self.mode = str(json.loads(config).get("mode", "ok"))
+        settings = json.loads(config)
+        self.mode = str(settings.get("mode", "ok"))
+        self.rows = _rows(int(settings.get("rows", 9)))
+        self.records = [encode_frame([key, value]) for key, value in self.rows]
+        self.keys = [native_key(next(iter_frames(r)), (0,)) for r in self.records]
+        assert self.keys == sorted(self.keys)  # a sound connector pages in key order
         self.live: set[str] = set()
         self.taken = 0
+        self.reads = 0
+        self.small_pages = 0
 
     def capabilities(self) -> base.Capabilities:
         return base.Capabilities(
@@ -69,13 +82,21 @@ class RowsConnector:
     ) -> base.RawChunk:
         if cut.value not in self.live and self.mode != "never_lost":
             raise IngestError(ReasonCode.CUT_LOST, object=obj)
+        self.reads += 1
+        small = limit == _SMALL_PAGE
+        self.small_pages += small
+        if self.mode == "small_pages_end_early" and small and self.small_pages > 3:
+            return base.RawChunk(data=b"", native_keys=())
         records: list[bytes] = []
         keys: list[bytes] = []
-        for key, value in _ROWS:
-            record = encode_frame([key, value])
-            (frame,) = iter_frames(record)
-            found = native_key(frame, (0,))
-            if (after is not None and found <= after) or len(keys) == limit:
+        skip = self.mode == "small_restart_skips" and small and after is not None
+        start = 0 if after is None else bisect.bisect_right(self.keys, after)
+        for index in range(start, len(self.records)):
+            key, record, found = self.rows[index][0], self.records[index], self.keys[index]
+            if len(keys) == limit:
+                break
+            if skip:  # an off-by-one on resuming: the first record after ``after`` is lost
+                skip = False
                 continue
             if self.mode == "repeats" and keys:
                 found = keys[-1]

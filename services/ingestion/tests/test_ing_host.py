@@ -244,6 +244,8 @@ def test_conformance_passes_a_sound_connector_in_and_out_of_process() -> None:
         ("repeats", "keys"),
         ("wrong_key", "keys"),
         ("restart_differs", "restart"),
+        ("small_restart_skips", "restart"),
+        ("small_pages_end_early", "restart"),
         ("never_lost", "release"),
     ],
 )
@@ -252,6 +254,29 @@ def test_conformance_catches_each_defect(mode: str, check: str) -> None:
         conformance.run(lambda: support.RowsConnector(json.dumps({"mode": mode})))
     assert caught.value.code is ReasonCode.CONNECTOR_NONCONFORMANT
     assert caught.value.ids["check"] == check
+
+
+@pytest.mark.parametrize("mode", ["small_restart_skips", "small_pages_end_early"])
+def test_conformance_catches_small_page_defects_in_a_large_object(mode: str) -> None:
+    """The small-page checks are bounded, but still see a defect at their page boundaries."""
+    with pytest.raises(IngestError) as caught:
+        conformance.run(lambda: support.RowsConnector(json.dumps({"mode": mode, "rows": 5000})))
+    assert caught.value.ids["check"] == "restart"
+
+
+def test_conformance_certifies_an_empty_object() -> None:
+    assert conformance.run(lambda: support.RowsConnector('{"rows": 0}')).records == {ROWS: 0}
+
+
+def test_conformance_certifies_a_large_object_in_a_bounded_number_of_reads() -> None:
+    """A real ledger must pass within one cut: the reads grow with the object only at large
+    pages, never at the small page (gate-L01 failed CUT_LOST at 20,000 lines on 2026-12-28)."""
+    rows = 25_000
+    connector = support.RowsConnector(json.dumps({"rows": rows}))
+    report = conformance.run(lambda: connector)
+    assert report.records == {ROWS: rows}
+    assert connector.small_pages <= 2 * (conformance.SMALL_SAMPLE_PAGES + 1)
+    assert connector.reads - connector.small_pages <= 2 * (rows // 1000 + 2) + 1
 
 
 def test_the_child_leaves_when_its_parent_closes_the_pipe() -> None:
