@@ -483,3 +483,71 @@ def test_steps_out_of_order_are_refused(make: Make) -> None:
         assert not pipeline.mark_decoded(capture, run, deadline=soon())
     finally:
         capture.source.release_cut(cut)
+
+
+def land_everything(capture: Capture, run: RunKey) -> None:
+    """Pin, land every chunk and end the batch: the run is ``LANDED``, nothing decoded."""
+    pipeline.pin(capture, run, deadline=soon())
+    while not pipeline.extract_next(capture, run, LINES, deadline=soon()).done:
+        pass
+    assert pipeline.finish_extract(capture, run, deadline=soon())
+
+
+def test_an_unknown_object_or_a_chunk_that_never_landed_is_refused(make: Make) -> None:
+    fill(lines=10)
+    capture = make()
+    run = new_run(capture)
+    pipeline.pin(capture, run, deadline=soon())
+    with pytest.raises(IngestError) as unknown:
+        pipeline.extract_next(capture, run, "no_such_object", deadline=soon())
+    assert unknown.value.code is ReasonCode.SOURCE_REQUEST_INVALID
+    land_everything(capture, run)
+    (batch,) = capture.store.batches(run)
+    past_the_end = len(capture.store.landed(run, batch.batch_key))
+    with pytest.raises(IngestError) as missing:
+        pipeline.decode_chunk(capture, run, LINES, past_the_end, deadline=soon())
+    assert missing.value.code is ReasonCode.CHUNK_POSITION_INVALID
+    assert capture.store.decoded(run, batch.batch_key) == []
+
+
+class CrashAfterTypedPut:
+    """The real store; once armed, the process "dies" right after the next put succeeds."""
+
+    def __init__(self, store: ObjectStore) -> None:
+        self.store = store
+        self.armed = False
+        self.first: Stored | None = None
+
+    def put_once(self, key: str, data: bytes, retain_until: datetime) -> Stored:
+        stored = self.store.put_once(key, data, retain_until)
+        if self.armed and self.first is None:
+            self.first = stored
+            raise SystemExit("killed after the typed put")
+        return stored
+
+    def get(self, key: str, version_id: str) -> bytes:
+        return self.store.get(key, version_id)
+
+
+def test_a_crash_after_the_typed_copy_is_stored_resumes_and_keeps_that_copy(
+    make: Make, objects: S3ObjectStore
+) -> None:
+    fill(lines=10)
+    crashing = CrashAfterTypedPut(objects)
+    capture = make(store=crashing)
+    run = new_run(capture)
+    land_everything(capture, run)
+    crashing.armed = True  # the next put is chunk 0's typed Parquet
+    with pytest.raises(SystemExit):
+        pipeline.decode_chunk(capture, run, LINES, 0, deadline=soon())
+    (batch,) = capture.store.batches(run)
+    assert capture.store.decoded(run, batch.batch_key) == []  # stored, never recorded
+    assert pipeline.capture_run(capture, run, deadline=soon()) is Completeness.COMPLETE
+    first = crashing.first
+    assert first is not None
+    decoded = capture.store.decoded(run, batch.batch_key)
+    assert [d.outcome for d in decoded] == ["DECODED", "DECODED"]  # 10 lines, 7 a chunk
+    assert decoded[0].typed_version == first.version_id  # the copy from before the crash
+    proof = capture.store.proof(run, batch.batch_key)
+    assert proof is not None
+    assert (proof.record_count, proof.merkle_root) == landed_root(capture, run)
