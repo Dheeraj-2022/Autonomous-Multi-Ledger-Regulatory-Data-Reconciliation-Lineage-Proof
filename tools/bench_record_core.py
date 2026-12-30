@@ -15,6 +15,11 @@ the sandboxed child, and ``commit`` stays in the parent either way. Times are in
 nanoseconds; ratios are ``Decimal``. Nothing here reads or prints a record.
 
 Usage: ``python -m tools.bench_record_core {core|capture} --exe PATH [--out FILE]``
+
+Task 12's Rust candidate failed rule 3 and was deleted (ADR-0008). To rerun the comparison,
+restore ``services/ingestion/record-core`` from commit ``55618de`` and build it with its
+``check.sh`` in the pinned container; ``--exe`` also takes any other child that speaks the
+protocol.
 """
 
 from __future__ import annotations

@@ -66,7 +66,7 @@ The owner's condition is to use Rust only where it helps and runs faster than Py
 | `lpi-types` | `ingestion/types.py`, `states.py` | Newtypes, `Amount`, typed errors, run states and legal transitions |
 | `lpi-proof`, `lpi-verify` | `ingestion/proof/` | Commitments, Merkle tree, manifest, signatures; the offline checker imports nothing else from this layer |
 | `lpi-contract` | `ingestion/contract/` | Schema contracts, drift rules, profile checks, PII classes |
-| `lpi-decode` | `ingestion/decode/`, later `services/ingestion/record-core/` (Rust) | Copybook, packed and zoned decimal, EBCDIC, delimited; the sandboxed decoder |
+| `lpi-decode` | `ingestion/decode/` (a Rust candidate was measured in Task 12 and not kept: ADR-0008) | Copybook, packed and zoned decimal, EBCDIC, delimited; the sandboxed decoder |
 | `lpi-connector`, `lpi-conformance`, `lpi-host` | `ingestion/connector/` | `SourceConnector` protocol, source limits, shared test suite, isolated driver process |
 | `lpi-conn-*` | `ingestion/connectors/` | PostgreSQL (Phase 1), Oracle, file, Snowflake, Fusion, SAP, Db2, Graph |
 | `lpi-store` | `ingestion/store/` | Interfaces and adapters: metadata, objects, KMS, secrets, event bus, identity |

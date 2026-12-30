@@ -134,7 +134,6 @@ markers = [
     "slow: long-running scale tests, not part of `make check`",
     "docker: needs a running Docker daemon (not the stack)",
     "integration_l01: needs the L01 stack; never part of `make check`",
-    "record_core_rust: needs the Task 12 Rust binary, built only in its container (with `slow`)",
 ]
 
 # ---------------------------------------------------------------- coverage
