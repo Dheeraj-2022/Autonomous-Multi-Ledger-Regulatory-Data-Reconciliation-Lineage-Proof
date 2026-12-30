@@ -1,0 +1,5 @@
+# ADR-0008: no binary floating point anywhere in the record core.
+disallowed-types = [
+    { path = "f32", reason = "money and identifiers are exact; floats are banned (I-1)" },
+    { path = "f64", reason = "money and identifiers are exact; floats are banned (I-1)" },
+]

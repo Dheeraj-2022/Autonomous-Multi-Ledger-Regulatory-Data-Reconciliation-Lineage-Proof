@@ -40,3 +40,6 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Task 12 Rust record core build output
+services/ingestion/record-core/target/
