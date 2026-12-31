@@ -47,7 +47,7 @@ from ledgerproof.ingestion.store.settings import (
     database_dsn,
     s3_access,
 )
-from ledgerproof.ingestion.types import LegalEntity, TenantId
+from ledgerproof.ingestion.types import LegalEntity, ObjectName, TenantId
 from ledgerproof.testing.bank_simulator.generate import simulate
 from ledgerproof.testing.bank_simulator.load_postgresql import load
 from ledgerproof.testing.bank_simulator.model import Fault, PeriodStatus, SimLedger
@@ -460,6 +460,57 @@ def test_the_audit_chain_says_the_close_was_confirmed(make: Make, tenant: Tenant
 
 
 # ---------------------------------------------------------------- cut, retries and crashes
+
+
+def unreachable() -> postgresql.PostgresConnector:
+    """The same source while its server is down."""
+    config = source_config().model_copy(
+        update={"dsn": SecretStr("host=127.0.0.1 port=1 user=lpi_source_ro dbname=sim_bank")}
+    )
+    return postgresql.PostgresConnector(config)
+
+
+def test_the_run_lands_when_the_source_is_down_at_release(make: Make) -> None:
+    """Every record is landed: a source that cannot be told so must not undo that."""
+    fill(lines=10)
+    capture = make()
+    up = capture.source
+    run = new_run(capture)
+    cut = pipeline.pin(capture, run, deadline=soon())
+    try:
+        while not pipeline.extract_next(capture, run, LINES, deadline=soon()).done:
+            pass
+        capture.source = unreachable()
+        assert pipeline.finish_extract(capture, run, deadline=soon())
+        assert state(capture, run) is RunState.LANDED
+    finally:
+        up.release_cut(cut)
+
+
+class CannotRecordTheCut(CaptureStore):
+    """The metadata store goes away just as the run's cut is to be recorded."""
+
+    refused: Cut | None = None
+
+    def record_cut(self, run: RunKey, cut: Cut, *, valid_from: datetime) -> Cut:
+        self.refused = cut
+        raise IngestError(ReasonCode.METADATA_STORE_FAILED)
+
+
+def test_a_cut_that_cannot_be_recorded_is_released(make: Make, tenant: TenantId) -> None:
+    """Nobody could find it again, and an open cut holds back the source's vacuum."""
+    fill(lines=10)
+    capture = make()
+    run = new_run(capture)
+    store = CannotRecordTheCut(meta_dsn("ingest_app"), tenant)
+    capture.store = store
+    with pytest.raises(IngestError) as caught:
+        pipeline.pin(capture, run, deadline=soon())
+    assert caught.value.code is ReasonCode.METADATA_STORE_FAILED
+    assert store.refused is not None
+    with pytest.raises(IngestError) as gone:
+        capture.source.read_chunk(ObjectName(LINES), store.refused, None, 1)
+    assert gone.value.code is ReasonCode.CUT_LOST
 
 
 def test_lost_cut_never_mixes_rows(make: Make) -> None:

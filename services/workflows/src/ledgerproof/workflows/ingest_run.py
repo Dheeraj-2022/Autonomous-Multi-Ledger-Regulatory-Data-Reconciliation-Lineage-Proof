@@ -57,11 +57,15 @@ FAIL_RUN: Final = "lpi.fail_run"
 # the 50,000-record chunk cap. Past it the run fails rather than growing without end.
 MAX_STEPS_PER_OBJECT: Final = 10_000
 _STEP_TIMEOUT: Final = timedelta(minutes=10)
+# A step is retried until its window closes, not a number of times: a source or a store can be
+# down for longer than a few attempts take. What no retry can cure, the activity marks final.
+_WINDOW: Final = timedelta(hours=1)
+# Recording that a run failed is worth waiting for: until it is, the run looks as if it works.
+_FAIL_WINDOW: Final = timedelta(hours=24)
 _RETRY: Final = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     # backoff doubles: Temporal's default coefficient (a float, banned from these paths)
-    maximum_interval=timedelta(seconds=30),
-    maximum_attempts=6,
+    maximum_interval=timedelta(seconds=10),
 )
 _T = TypeVar("_T")  # not PEP 695: semgrep cannot read it (tools/tests/test_tools_syntax_guard)
 _COMPLETE: Final = "COMPLETE"
@@ -136,15 +140,18 @@ class IngestRunWorkflow:
             reason = _reason(error)
         except _StepFailedError as error:
             reason = error.reason
-        state = await self._step(FAIL_RUN, ref, result_type=str)
+        state = await self._step(FAIL_RUN, ref, result_type=str, window=_FAIL_WINDOW)
         return RunOutcome(ref.run_id, state, "", "", reason)
 
-    async def _step(self, name: str, *args: object, result_type: type[_T]) -> _T:
+    async def _step(
+        self, name: str, *args: object, result_type: type[_T], window: timedelta = _WINDOW
+    ) -> _T:
         result: _T = await workflow.execute_activity(
             name,
             args=list(args),
             result_type=result_type,
             start_to_close_timeout=_STEP_TIMEOUT,
+            schedule_to_close_timeout=window,
             retry_policy=_RETRY,
         )
         return result

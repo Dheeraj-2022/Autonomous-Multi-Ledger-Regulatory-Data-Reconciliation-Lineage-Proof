@@ -88,6 +88,7 @@ __all__ = [
     "open_run",
     "pin",
     "prove",
+    "release_cut",
 ]
 
 DECODER: Final = "python-reference/1"
@@ -241,6 +242,17 @@ def _with_source(capture: Capture, run: RunKey, call: Callable[[], _T]) -> _T:  
         raise
 
 
+def release_cut(capture: Capture, cut: Cut) -> bool:
+    """End the cut if the source can be told to. A failure is never the run's: its records are
+    landed or it has ended, and a cut nobody released ends with its keeper's lifetime.
+    """
+    try:
+        capture.source.release_cut(cut)
+    except IngestError:
+        return False
+    return True
+
+
 # ---------------------------------------------------------------- the steps
 
 
@@ -291,9 +303,13 @@ def pin(capture: Capture, run: RunKey, *, deadline: datetime) -> Cut:
     cut = capture.store.cut(run)
     if cut is None:
         acquired = capture.source.acquire_cut()
-        cut = capture.store.record_cut(run, acquired, valid_from=capture.clock.now())
+        try:
+            cut = capture.store.record_cut(run, acquired, valid_from=capture.clock.now())
+        except BaseException:  # nobody could find it again to release it
+            release_cut(capture, acquired)
+            raise
         if cut != acquired:  # another attempt kept its cut first
-            capture.source.release_cut(acquired)
+            release_cut(capture, acquired)
     close = _confirm_close(capture, run, cut)
     capabilities = capture.source.capabilities()
     capture.store.record_software(
@@ -454,7 +470,9 @@ def _end_batch(
 
 
 def finish_extract(capture: Capture, run: RunKey, *, deadline: datetime) -> bool:
-    """``LANDED`` once every batch has ended; the cut is released then. False before that."""
+    """``LANDED`` once every batch has ended. False before that. The cut is released first, if
+    the source can be reached: every record is landed, so an outage now must not fail the run.
+    """
     _deadline(capture, deadline)
     _, state = _state(capture, run)
     if _at_least(state, RunState.LANDED):
@@ -462,7 +480,7 @@ def finish_extract(capture: Capture, run: RunKey, *, deadline: datetime) -> bool
     batches = capture.store.batches(run)
     if not batches or any(capture.store.batch_end(run, b.batch_key) is None for b in batches):
         return False
-    capture.source.release_cut(_cut(capture, run))  # a cut already gone is fine
+    release_cut(capture, _cut(capture, run))
     _advance(capture, run, RunState.LANDED)
     return True
 

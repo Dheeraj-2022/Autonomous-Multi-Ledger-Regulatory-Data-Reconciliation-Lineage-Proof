@@ -7,11 +7,13 @@ reason code and never as text from a source, and a close's time needs a zone.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from datetime import UTC, datetime
 
 import pytest
 from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.testing import ActivityEnvironment
 
 from ledgerproof.ingestion import activities
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
@@ -54,6 +56,28 @@ def test_any_other_failure_leaves_as_its_type_name_only() -> None:
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__
     assert caught.value.non_retryable is False  # a crash may pass on another attempt
+
+
+def on_attempt(attempt: int, error: Exception) -> ApplicationError:
+    """How ``error`` leaves a step that Temporal runs for the ``attempt``-th time."""
+    environment = ActivityEnvironment()
+    environment.info = dataclasses.replace(environment.info, attempt=attempt)
+    with pytest.raises(ApplicationError) as caught:
+        environment.run(activities._translated, failing(error))
+    return caught.value
+
+
+@pytest.mark.parametrize("code", sorted(activities.RETRYABLE))
+def test_an_outage_is_retried_however_many_attempts_it_takes(code: ReasonCode) -> None:
+    """The workflow bounds it by time: a source can be down for longer than six attempts."""
+    assert on_attempt(500, IngestError(code)).non_retryable is False
+
+
+def test_an_unexpected_failure_is_final_after_six_attempts() -> None:
+    assert on_attempt(5, ValueError(SOURCE_TEXT)).non_retryable is False
+    last = on_attempt(6, ValueError(SOURCE_TEXT))
+    assert (last.type, last.non_retryable) == ("ValueError", True)
+    assert SOURCE_TEXT not in str(last)
 
 
 def test_an_unsafe_identifier_is_not_echoed() -> None:

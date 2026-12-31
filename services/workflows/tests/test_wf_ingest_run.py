@@ -40,6 +40,7 @@ from ledgerproof.ingestion.connectors import postgresql
 from ledgerproof.ingestion.connectors.postgresql_keeper import APPLICATION_NAME
 from ledgerproof.ingestion.contract.model import load_contract
 from ledgerproof.ingestion.decode.reference import ReferenceRecordCore
+from ledgerproof.ingestion.errors import IngestError, ReasonCode
 from ledgerproof.ingestion.proof.commit import batch_salt_message
 from ledgerproof.ingestion.proof.manifest import Identity
 from ledgerproof.ingestion.proof.merkle import leaf_hash, tree_head
@@ -432,13 +433,14 @@ def test_a_run_that_cannot_open_fails_with_its_reason(kms: DevKms) -> None:
     assert outcome == RunOutcome(ref.run_id, NOT_OPENED, "", "", "IDENTIFIER_UNSAFE")
 
 
-def keepers() -> int:
-    """Keeper sessions open on the simulated source: each holds one cut."""
+def keepers(cut: Cut | None = None) -> int:
+    """Keeper sessions open on the simulated source, or only the one that holds ``cut``."""
+    holder = "" if cut is None else postgresql.parse_cut(cut).holder
     dsn = sim_dsn("lpi_source_ro").get_secret_value()
     with psycopg.connect(dsn, connect_timeout=10, autocommit=True) as connection:
         row = connection.execute(
             "SELECT count(*) FROM pg_stat_activity WHERE starts_with(application_name, %s)",
-            (APPLICATION_NAME,),
+            (APPLICATION_NAME + holder,),
         ).fetchone()
     assert row is not None
     return int(row[0])
@@ -465,6 +467,50 @@ def test_a_failed_step_is_recorded_and_releases_the_cut(kms: DevKms, ledger: Sim
     assert capture.store.latest_state(run)[1].value == "FAILED"
     assert capture.store.cut(run) is not None
     assert keepers() == 0
+
+
+def test_a_failed_run_is_recorded_while_its_source_is_down(kms: DevKms, ledger: SimLedger) -> None:
+    """The source being down is the likeliest reason to fail: it cannot block recording it."""
+    environment = ActivityEnvironment()
+    up = connector()
+    activities = activities_for(kms, source=up)
+    environment.run(activities.open_run, ref := new_ref())
+    environment.run(activities.pin, ref)
+    capture = make_capture(kms, ref.tenant_id, up)
+    run = RunKey(LegalEntity(ref.legal_entity), ref.run_id)
+    cut = capture.store.cut(run)
+    assert cut is not None
+    down = postgresql.PostgresConnector(
+        up.config.model_copy(update={"dsn": SecretStr("host=127.0.0.1 port=1 dbname=sim_bank")})
+    )
+    try:
+        assert environment.run(activities_for(kms, source=down).fail_run, ref) == "FAILED"
+        assert capture.store.latest_state(run)[1].value == "FAILED"
+        assert keepers(cut) == 1
+        # Run again once the source is back, it still releases what the first try could not.
+        assert environment.run(activities.fail_run, ref) == "FAILED"
+        assert keepers(cut) == 0
+    finally:
+        up.release_cut(cut)
+
+
+class DownForAWhile(postgresql.PostgresConnector):
+    """The source answers no read for longer than six attempts, then is back."""
+
+    refusals = 0
+
+    def read_chunk(self, obj: ObjectName, cut: Cut, after: bytes | None, limit: int) -> RawChunk:
+        if self.refusals < 6:
+            self.refusals += 1
+            raise IngestError(ReasonCode.SOURCE_FAILED)
+        return super().read_chunk(obj, cut, after, limit)
+
+
+def test_a_run_outlasts_a_source_outage(kms: DevKms, ledger: SimLedger) -> None:
+    source = DownForAWhile(connector().config)
+    outcome, _ = run_workflow(activities_for(kms, source=source).all, ref := new_ref())
+    assert source.refusals == 6
+    assert (outcome.run_id, outcome.state, outcome.reason) == (ref.run_id, "SEALED", "")
 
 
 class Unfinished:

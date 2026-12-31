@@ -33,8 +33,9 @@ from ledgerproof.workflows.ingest_run import ChunkRef, Extracted, RunRef
 
 __all__ = ["NOT_OPENED", "RETRYABLE", "IngestActivities", "business_time"]
 
-# Transient: a retry may succeed. Anything else is a fact about the data or the code. Decoder
-# timeouts and crashes never get here: the pipeline retries them, then quarantines the chunk.
+# Transient: a retry may succeed, so the workflow retries them for as long as its window lasts.
+# Any other code is a fact about the data or the code, and final at once. Decoder timeouts and
+# crashes never get here: the pipeline retries them, then quarantines the chunk.
 RETRYABLE: Final = frozenset(
     {
         ReasonCode.SOURCE_HOST_CRASHED,
@@ -48,6 +49,8 @@ RETRYABLE: Final = frozenset(
     }
 )
 NOT_OPENED: Final = "NOT_OPENED"
+# An exception nobody expected may be a passing fault, or a defect no retry will cure.
+_UNEXPECTED_ATTEMPTS: Final = 6
 _ENDED: Final = frozenset(
     {RunState.ABANDONED, RunState.FAILED, RunState.HELD, RunState.SEALED, RunState.PUBLISHED}
 )
@@ -65,7 +68,9 @@ def _translated(call: Callable[[], _T]) -> _T:  # noqa: UP047 -- semgrep cannot 
             str(error), type=error.code.value, non_retryable=error.code not in RETRYABLE
         ) from None
     except Exception as error:
-        raise ApplicationError(type(error).__name__, type=type(error).__name__) from None
+        name = type(error).__name__
+        last = activity.in_activity() and activity.info().attempt >= _UNEXPECTED_ATTEMPTS
+        raise ApplicationError(name, type=name, non_retryable=last) from None
 
 
 def business_time(text: str) -> datetime:
@@ -205,9 +210,11 @@ class IngestActivities:
 
     @activity.defn(name=names.FAIL_RUN)
     def fail_run(self, ref: RunRef) -> str:
-        """After a step failed for good: release the run's cut and record ``FAILED``, unless the
-        run already ended (``ABANDONED``, ``HELD``, ``SEALED``). Returns the run's state, or
-        ``NOT_OPENED`` when the run was never recorded.
+        """After a step failed for good: record ``FAILED``, unless the run already ended
+        (``ABANDONED``, ``HELD``, ``SEALED``), then release its cut if the source can be
+        reached. A source that is down is the likeliest reason to be here, so it comes last and
+        cannot stop the record. Returns the run's state, or ``NOT_OPENED`` when the run was
+        never recorded.
         """
 
         def call() -> str:
@@ -218,13 +225,13 @@ class IngestActivities:
                 if error.code is not ReasonCode.PARENT_ROW_MISSING:
                     raise
                 return NOT_OPENED
+            if state not in _ENDED:
+                now = capture.clock.now()
+                capture.store.append_event(run, seq + 1, RunState.FAILED, valid_from=now)
+                state = RunState.FAILED
             cut = capture.store.cut(run)
             if cut is not None:
-                capture.source.release_cut(cut)  # a cut already gone is fine
-            if state in _ENDED:
-                return state.value
-            now = capture.clock.now()
-            capture.store.append_event(run, seq + 1, RunState.FAILED, valid_from=now)
-            return RunState.FAILED.value
+                pipeline.release_cut(capture, cut)
+            return state.value
 
         return _translated(call)
