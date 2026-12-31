@@ -64,7 +64,7 @@ CONTRACT = load_contract(
     ROOT / "config" / "schemas" / "source-contract.v1.schema.json",
 )
 LINES = CONTRACT.object
-ENTITY = LegalEntity("SIM-LE-1")
+ENTITY = LegalEntity("SIM-ENT-A")
 SMALL = CaptureSettings(version=1, max_records_per_chunk=7, decode_backoff_s=0)
 CLOCK = SystemClock()
 uuid7 = UUIDv7Generator(CLOCK).new
@@ -114,6 +114,7 @@ def capture(kms: DevKms) -> Capture:
         store=CaptureStore(meta_dsn("ingest_app"), tenant),
         objects=S3ObjectStore("ledgerproof-l01-test", s3_access(ENV_FILE)),
         kms=kms,
+        source_id="sim_gl",
         source=postgresql.PostgresConnector(config),
         core=ReferenceRecordCore(),
         contracts={LINES: CONTRACT},
@@ -132,9 +133,9 @@ def proved_run(capture: Capture, faults: frozenset[Fault] = frozenset(), lines: 
         run=RunKey(legal_entity=ENTITY, run_id=f"run-{uuid7().hex}"),
         source_id="sim_gl",
         ledger="SIM-GL",
-        period="2026-11",
+        period="2026-01",
         close_epoch=1,
-        valid_from=datetime(2026, 11, 30, 18, 30, tzinfo=UTC),
+        valid_from=datetime(2026, 1, 31, 18, 30, tzinfo=UTC),
     )
     run = pipeline.open_run(capture, spec)
     pipeline.capture_run(capture, run, deadline=soon())
@@ -210,9 +211,9 @@ def test_a_run_not_yet_proved_cannot_seal(capture: Capture) -> None:
         run=RunKey(legal_entity=ENTITY, run_id=f"run-{uuid7().hex}"),
         source_id="sim_gl",
         ledger="SIM-GL",
-        period="2026-11",
+        period="2026-01",
         close_epoch=1,
-        valid_from=datetime(2026, 11, 30, 18, 30, tzinfo=UTC),
+        valid_from=datetime(2026, 1, 31, 18, 30, tzinfo=UTC),
     )
     run = pipeline.open_run(capture, spec)
     with pytest.raises(IngestError) as caught:
@@ -259,7 +260,7 @@ def test_two_seals_cannot_share_a_predecessor(capture: Capture) -> None:
             "INSERT INTO ingest.snapshot (tenant_id, legal_entity, run_id, source_id, ledger,"
             " period, close_epoch, snapshot_version, manifest_sha256, prev_manifest_sha256,"
             " valid_from)"
-            " VALUES (%s, %s, %s, 'sim_gl', 'SIM-GL', '2026-11', 1, 9, %s, NULL, now())",
+            " VALUES (%s, %s, %s, 'sim_gl', 'SIM-GL', '2026-01', 1, 9, %s, NULL, now())",
             (capture.store.tenant, ENTITY, late.run_id, "cd" * 32),
         )
     assert capture.store.chain_head(ENTITY, "sim_gl") == first.manifest_sha256
@@ -352,7 +353,7 @@ def test_bundle_from_a_real_seal_verifies_and_resolves_fields(
 ) -> None:
     run = proved_run(capture)
     sealed = seal.seal(capture, run, identity=WORKER, deadline=soon())
-    path = seal.export_bundle(capture, sealed, LINES, 9, tmp_path)
+    path = seal.export_bundle(capture, sealed, LINES, 1, tmp_path)
     code, report = run_cli(
         capsys,
         "record",
@@ -366,7 +367,7 @@ def test_bundle_from_a_real_seal_verifies_and_resolves_fields(
     assert (code, report["verdict"]) == (0, "VERIFIED")
     assert report["record"] == {
         "object": LINES,
-        "pos": 9,
+        "pos": 1,
         "batch_key": sealed.manifest.batches[0].batch_key,
     }
     assert report["acting_identity"] == {"kind": "workload", "subject": WORKER.subject}
@@ -380,11 +381,16 @@ def test_bundle_from_a_real_seal_verifies_and_resolves_fields(
     assert value == frame.columns[[f.name for f in CONTRACT.fields].index("amount")]
     assert span.native_key.hex() == bundle.record.native_key
     report_record = verify_record(bundle, trusted(kms), allow_dev_key=True)
-    assert report_record.pos == 9
+    assert report_record.pos == 1
     # Only this record's material is in the file: no other salt, and the manifest is shared.
     assert json.loads(path.read_bytes())["signed"]["manifest"] == json.loads(
         manifest_bytes(sealed.manifest)
     )
+    # A record of another close is in the batch, but it is not evidence about this close.
+    other = seal.export_bundle(capture, sealed, LINES, 9, tmp_path)
+    argv = ["record", str(other), "--trust-key", trusted(kms), "--allow-dev-key"]
+    code, report = run_cli(capsys, *argv)
+    assert (code, report["reason"]) == (1, "RECORD_NOT_IN_CLOSE")
     with pytest.raises(IngestError) as caught:
         seal.export_bundle(capture, sealed, LINES, 12, tmp_path)
     assert caught.value.code is ReasonCode.CHUNK_POSITION_INVALID
@@ -402,17 +408,19 @@ def test_completeness_is_still_required_after_a_retry(capture: Capture) -> None:
 def test_an_empty_close_seals_and_verifies(
     capture: Capture, kms: DevKms, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    load(simulate(7, 12, frozenset({Fault.EMPTY_PERIOD})), sim_dsn("sim_owner"))
+    ledger = simulate(7, 12, frozenset({Fault.EMPTY_PERIOD}))
+    load(ledger, sim_dsn("sim_owner"))
+    close = max(ledger.statuses, key=lambda status: status.period)  # closed, nothing in it
     with session(sim_dsn("sim_owner")) as owner:
         owner.execute("DELETE FROM public.journal_lines")
         owner.execute("DELETE FROM public.period_balances")
     spec = RunSpec(
-        run=RunKey(legal_entity=ENTITY, run_id=f"run-{uuid7().hex}"),
+        run=RunKey(legal_entity=LegalEntity(close.legal_entity), run_id=f"run-{uuid7().hex}"),
         source_id="sim_gl",
-        ledger="SIM-GL",
-        period="2026-11",
+        ledger=close.ledger,
+        period=close.period,
         close_epoch=1,
-        valid_from=datetime(2026, 11, 30, 18, 30, tzinfo=UTC),
+        valid_from=datetime(2026, 1, 31, 18, 30, tzinfo=UTC),
     )
     run = pipeline.open_run(capture, spec)
     assert pipeline.capture_run(capture, run, deadline=soon()) is Completeness.COMPLETE

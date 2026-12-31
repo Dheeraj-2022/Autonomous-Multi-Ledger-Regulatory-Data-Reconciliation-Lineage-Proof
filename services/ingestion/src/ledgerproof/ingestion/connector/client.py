@@ -176,8 +176,8 @@ class HostClient:
         assert isinstance(made, tuple)  # noqa: S101 -- the adapter built it
         return tuple(_as(base.ControlTotal, total) for total in made)
 
-    def close_status(self, scope: base.CloseScope) -> base.CloseStatus:
-        request = host.Request(method="close_status", scope=scope)
+    def close_status(self, scope: base.CloseScope, cut: base.Cut | None = None) -> base.CloseStatus:
+        request = host.Request(method="close_status", scope=scope, cut=cut)
         return _as(base.CloseStatus, self._call(request))
 
     def release_cut(self, cut: base.Cut) -> None:

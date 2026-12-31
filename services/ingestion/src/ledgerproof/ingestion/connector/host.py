@@ -170,7 +170,7 @@ def _call(connector: base.SourceConnector, request: Request) -> object:  # noqa:
         case "control_totals" if obj is not None and cut is not None:
             return connector.control_totals(obj, cut)
         case "close_status" if request.scope is not None:
-            return connector.close_status(request.scope)
+            return connector.close_status(request.scope, cut)
         case "release_cut" if cut is not None:
             connector.release_cut(cut)
             return None

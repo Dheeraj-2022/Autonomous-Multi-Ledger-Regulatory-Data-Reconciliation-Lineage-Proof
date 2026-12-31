@@ -116,3 +116,20 @@ the first `prev_hash_hex` is 64 zeros. Payloads carry `"t":"lp/audit/<kind>/1"`.
 - The proof shows that data is unchanged since capture. It cannot show that the source was right,
   and a signature does not independently prove the time.
 - Manifests signed with a development key are marked `dev-key`.
+
+## Amendment, 2026-12-31: a batch and its close
+
+A batch is a whole source object at the cut, not the rows of one close. The final review of
+Phase 1 found that nothing then tied a manifest to the close it names: a run for an open, unknown
+or mistyped period sealed as `COMPLETE`. Two checks close that gap. No signed byte changes, so the
+version tags stay at `/1`.
+
+- **At the cut.** Before the run is `PINNED`, the source must say that this entity, ledger and
+  period is closed at the run's epoch, read at the same cut as the records. Otherwise the run fails
+  with `CLOSE_NOT_CONFIRMED`. The answer is in the audit chain (`lp/audit/pin/1`, `close`).
+- **At the verifier.** `lpi-verify record` compares the record's own entity, ledger and period
+  bytes with the manifest's, and fails with `RECORD_NOT_IN_CLOSE` when they differ.
+
+The alternative was to read only the close's rows. It would give each close a smaller batch, but
+the source's control totals and the completeness check cover whole objects, and a row filed under
+the wrong period would then be missing from every capture instead of visible in all of them.

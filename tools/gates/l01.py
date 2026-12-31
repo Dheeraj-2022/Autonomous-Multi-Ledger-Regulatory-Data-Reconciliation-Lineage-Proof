@@ -11,7 +11,9 @@ the gate stops at the first failure:
 4. slice         seed 7, 20,000 lines: a durable run ends `SEALED` and `COMPLETE`; the
                  exported landing and one record's bundle verify with `lpi-verify`
 5. negative      a dropped row is held `INCOMPLETE`, missing totals are held `UNPROVABLE`,
-                 and one flipped byte in the landing fails `lpi-verify`, naming the batch
+                 a close the source does not confirm (unknown period, open period, wrong
+                 epoch) fails before a record is read, and one flipped byte in the landing
+                 fails `lpi-verify`, naming the batch
 6. clean_verify  `lpi-verify` checks the bundle again with sockets and processes refused
 
 Every line a step prints goes to the console and to ``out/gates/L01-gate.log``
@@ -215,6 +217,7 @@ _NEGATIVE: Final = {
     "drop_row": ("HELD", "INCOMPLETE"),
     "no_totals": ("HELD", "UNPROVABLE"),
 }
+_UNCONFIRMED: Final = ("unknown_period", "open_period", "wrong_epoch")
 
 
 def check_negative(outcome: Outcome) -> Check:
@@ -229,6 +232,13 @@ def check_negative(outcome: Outcome) -> Check:
         numbers |= _run_numbers(run, f"{case}_")
         if (run.get("state"), run.get("completeness")) != (state, completeness):
             problems.append(f"{case}: {run.get('state')}/{run.get('completeness')}")
+    for case in _UNCONFIRMED:
+        run = found.get(case)
+        run = run if isinstance(run, dict) else {}
+        numbers |= _run_numbers(run, f"{case}_")
+        ended = (run.get("state"), run.get("reason"), run.get("records"))
+        if ended != ("FAILED", "CLOSE_NOT_CONFIRMED", 0):
+            problems.append(f"{case}: {run.get('state')}/{run.get('reason')}")
     flipped = found.get("flipped_byte")
     flipped = flipped if isinstance(flipped, dict) else {}
     numbers["flipped_byte_verdict"] = str(flipped.get("verdict"))

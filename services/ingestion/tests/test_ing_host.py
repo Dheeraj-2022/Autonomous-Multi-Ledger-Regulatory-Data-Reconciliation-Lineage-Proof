@@ -79,6 +79,7 @@ def test_every_method_crosses_the_process_boundary() -> None:
         assert remote.control_totals(ROWS, cut)[0].unscaled == 10**45
         scope = base.CloseScope(legal_entity="E", ledger="L", period="2026-01")
         assert remote.close_status(scope).close_epoch == 1
+        assert remote.close_status(scope, cut).close_epoch == 2  # the cut crosses too
         remote.release_cut(cut)
         assert code_of(lambda: remote.read_chunk(ROWS, cut, None, 1)) is ReasonCode.CUT_LOST
 

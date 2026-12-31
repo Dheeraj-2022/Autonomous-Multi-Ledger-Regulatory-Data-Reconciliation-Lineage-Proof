@@ -39,7 +39,13 @@ from ledgerproof.ingestion.capture.chunks import (
     typed_table,
 )
 from ledgerproof.ingestion.capture.totals import Total, captured_totals, judge
-from ledgerproof.ingestion.connector.base import ControlTotal, Cut, RawChunk, SourceConnector
+from ledgerproof.ingestion.connector.base import (
+    CloseScope,
+    ControlTotal,
+    Cut,
+    RawChunk,
+    SourceConnector,
+)
 from ledgerproof.ingestion.contract.model import SourceContract
 from ledgerproof.ingestion.decode.protocol import DecodeResult, RecordCore
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
@@ -105,11 +111,15 @@ _T = TypeVar("_T")
 
 @dataclass
 class Capture:
-    """What every step needs. ``sleep`` takes whole seconds; tests pass a no-op."""
+    """What every step needs. ``source_id`` names the configured ``source``: a run for any
+    other is refused, because the manifest signs it. ``sleep`` takes whole seconds; tests pass
+    a no-op.
+    """
 
     store: CaptureStore
     objects: ObjectStore
     kms: Kms
+    source_id: str
     source: SourceConnector
     core: RecordCore
     contracts: Mapping[str, SourceContract]
@@ -234,25 +244,57 @@ def _with_source(capture: Capture, run: RunKey, call: Callable[[], _T]) -> _T:  
 # ---------------------------------------------------------------- the steps
 
 
+def _same_source(capture: Capture, spec: RunSpec) -> None:
+    if spec.source_id != capture.source_id:
+        raise IngestError(ReasonCode.SOURCE_REQUEST_INVALID, source=spec.source_id)
+
+
 def open_run(capture: Capture, spec: RunSpec) -> RunKey:
     """Record the close and the run, ``DETECTED``. Phase 2 calls this from a close signal."""
+    _same_source(capture, spec)
     return capture.store.open_run(spec)
 
 
-def pin(capture: Capture, run: RunKey, *, deadline: datetime) -> Cut:
-    """Take the run's one cut, and make each object's batch key and wrapped data key.
+def _confirm_close(capture: Capture, run: RunKey, cut: Cut) -> dict[str, CanonicalValue]:
+    """The source, asked at the cut, must say this very close is closed at the run's epoch.
 
-    Both are persisted before the run is ``PINNED``, so a retry acquires no second cut and
-    lands every chunk under the same key.
+    A batch is a whole source object, so nothing else ties its rows to the close the manifest
+    signs: without this a mistyped, open or unknown period would seal as complete. The
+    completeness verdict then covers the close's own figures, zero if it holds no line.
+    """
+    spec = capture.store.run_spec(run)
+    scope = CloseScope(legal_entity=run.legal_entity, ledger=spec.ledger, period=spec.period)
+    said = _with_source(capture, run, lambda: capture.source.close_status(scope, cut))
+    if (said.status, said.close_epoch) != ("CLOSED", spec.close_epoch):
+        raise IngestError(
+            ReasonCode.CLOSE_NOT_CONFIRMED,
+            run_id=run.run_id,
+            status=said.status,
+            stated_epoch=str(said.close_epoch),
+        )
+    return {**scope.model_dump(), "close_epoch": spec.close_epoch, "status": said.status}
+
+
+def pin(capture: Capture, run: RunKey, *, deadline: datetime) -> Cut:
+    """Take the run's one cut, confirm the close at it, and make each object's batch key and
+    wrapped data key.
+
+    All are persisted before the run is ``PINNED``, so a retry acquires no second cut and
+    lands every chunk under the same key. A run already pinned was confirmed then; its cut may
+    be gone since, so the source is not asked again.
     """
     _deadline(capture, deadline)
-    _state(capture, run)
+    _, state = _state(capture, run)
+    if _at_least(state, RunState.PINNED):
+        return _cut(capture, run)
+    _same_source(capture, capture.store.run_spec(run))
     cut = capture.store.cut(run)
     if cut is None:
         acquired = capture.source.acquire_cut()
         cut = capture.store.record_cut(run, acquired, valid_from=capture.clock.now())
         if cut != acquired:  # another attempt kept its cut first
             capture.source.release_cut(acquired)
+    close = _confirm_close(capture, run, cut)
     capabilities = capture.source.capabilities()
     capture.store.record_software(
         run,
@@ -280,6 +322,7 @@ def pin(capture: Capture, run: RunKey, *, deadline: datetime) -> Cut:
         "t": "lp/audit/pin/1",
         "run": run.run_id,
         "cut": {"kind": cut.kind, "value": cut.value, "strength": cut.strength.value},
+        "close": close,
         "batches": batches,
     }
     capture.store.append_audit("pin", payload, event_key=event_key(run.run_id, "pin"))

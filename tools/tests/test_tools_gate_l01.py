@@ -45,6 +45,9 @@ def negatives(**change: object) -> dict[str, object]:
     found: dict[str, object] = {
         "drop_row": {"state": "HELD", "completeness": "INCOMPLETE", "records": 1999},
         "no_totals": {"state": "HELD", "completeness": "UNPROVABLE", "records": 2000},
+        "unknown_period": {"state": "FAILED", "reason": "CLOSE_NOT_CONFIRMED", "records": 0},
+        "open_period": {"state": "FAILED", "reason": "CLOSE_NOT_CONFIRMED", "records": 0},
+        "wrong_epoch": {"state": "FAILED", "reason": "CLOSE_NOT_CONFIRMED", "records": 0},
         "flipped_byte": {
             "exit": 1,
             "verdict": "FAILED",
@@ -167,6 +170,8 @@ def test_negative_passes_when_every_defect_is_caught() -> None:
     assert found.numbers["drop_row_completeness"] == "INCOMPLETE"
     assert found.numbers["no_totals_completeness"] == "UNPROVABLE"
     assert found.numbers["flipped_byte_reason"] == "OBJECT_MISMATCH"
+    for case in ("unknown_period", "open_period", "wrong_epoch"):
+        assert found.numbers[f"{case}_reason"] == "CLOSE_NOT_CONFIRMED"
 
 
 @pytest.mark.parametrize(
@@ -175,6 +180,9 @@ def test_negative_passes_when_every_defect_is_caught() -> None:
         {"drop_row": {"state": "SEALED", "completeness": "COMPLETE"}},
         {"no_totals": {"state": "HELD", "completeness": "INCOMPLETE"}},
         {"no_totals": "not a run"},
+        {"unknown_period": {"state": "SEALED", "completeness": "COMPLETE", "reason": ""}},
+        {"open_period": {"state": "FAILED", "reason": "SOURCE_TIMEOUT"}},
+        {"wrong_epoch": None},
         {"flipped_byte": {"exit": 0, "verdict": "VERIFIED", "batch_named": False}},
         {"flipped_byte": {"exit": 1, "verdict": "FAILED", "batch_named": False}},
         {"flipped_byte": None},
@@ -375,5 +383,6 @@ def test_a_driver_run_is_named_by_identifiers_only() -> None:
     first, second = l01_drive.run_ref(), l01_drive.run_ref()
     assert first.tenant_id != second.tenant_id
     assert first.run_id != second.run_id
-    assert first.valid_from == "2026-11-30T18:30:00.000000Z"
+    assert (first.legal_entity, first.period, first.close_epoch) == ("SIM-ENT-A", "2026-01", 1)
+    assert first.valid_from == "2026-01-31T18:30:00.000000Z"
     assert all(" " not in str(value) for value in vars(first).values())

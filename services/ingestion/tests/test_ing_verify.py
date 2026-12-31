@@ -313,6 +313,42 @@ def test_verify_output_names_source_object_field_time_and_identity(
     assert b"303.30" not in json.dumps(report).encode()
 
 
+@pytest.mark.parametrize(
+    ("field", "other"),
+    [("legal_entity", "SIM-IN02"), ("ledger", "SIM-SUB"), ("period", "2026-10")],
+)
+def test_a_record_of_another_close_is_not_verified(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str, other: str
+) -> None:
+    """A batch may hold other periods and entities. Such a record is in the batch, but the
+    manifest's close is not its close, so "verified" would say something false about it.
+    """
+    manifest = make_manifest().model_copy(update={field: other})
+    signed = sign(manifest)
+    code, report = verify_bundle(tmp_path, capsys, make_bundle(signed=signed), "--allow-dev-key")
+    assert (code, report["verdict"], report["reason"]) == (1, "FAILED", "RECORD_NOT_IN_CLOSE")
+    assert report["batch"] == {"object": "journal_lines", "batch_key": BATCH_KEY.hex()}
+
+
+def test_a_contract_that_does_not_say_where_the_close_is_cannot_verify(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    contract = CONTRACT.model_dump(mode="json")
+    for field in contract["fields"]:
+        field["role"] = None if field["role"] == "period" else field["role"]
+    fingerprint = "sha256:" + hashlib.sha256(canonical_bytes(contract)).hexdigest()
+    leaves = [
+        leaf_hash(leaf_entry(SALTS[pos], pos, s.native_key, fingerprint, RAWS[pos]))
+        for pos, s in enumerate(SPANS)
+    ]
+    batch = batch_fact(schema_fingerprint=fingerprint, merkle_root=tree_head(leaves).hex())
+    path = tuple(p.hex() for p in inclusion_path(leaves, 2))
+    bundle = make_bundle(signed=sign(make_manifest(batch)), path=path)
+    bundle = bundle.model_copy(update={"contract": contract})
+    code, report = verify_bundle(tmp_path, capsys, bundle, "--allow-dev-key")
+    assert (code, report["reason"]) == (1, "RECORD_NOT_IN_CLOSE")
+
+
 def test_field_resolves_to_source_bytes() -> None:
     raw = line("SIM-E-9", b"12.5", description=None)
     entries = locate_fields(raw, len(CONTRACT.fields))

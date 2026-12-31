@@ -271,13 +271,14 @@ def _one_capture(stack: _Stack, core: RecordCore) -> tuple[str, int, Timed]:  # 
     timed = Timed(core)
     base = stack.capture(f"t-bench-{_uuid7().hex}")
     capture = Capture(
-        store=base.store, objects=base.objects, kms=base.kms, source=base.source,
-        core=timed, contracts=base.contracts, settings=base.settings, clock=base.clock,
+        store=base.store, objects=base.objects, kms=base.kms,
+        source_id=base.source_id, source=base.source, core=timed,
+        contracts=base.contracts, settings=base.settings, clock=base.clock,
     )  # fmt: skip
     spec = RunSpec(
-        run=RunKey(legal_entity=LegalEntity("SIM-LE-1"), run_id=f"run-{_uuid7().hex}"),
-        source_id="sim_gl", ledger="SIM-GL", period="2026-11", close_epoch=1,
-        valid_from=datetime(2026, 11, 30, 18, 30, tzinfo=UTC),
+        run=RunKey(legal_entity=LegalEntity("SIM-ENT-A"), run_id=f"run-{_uuid7().hex}"),
+        source_id="sim_gl", ledger="SIM-GL", period="2026-01", close_epoch=1,
+        valid_from=datetime(2026, 1, 31, 18, 30, tzinfo=UTC),
     )  # fmt: skip
     run = pipeline.open_run(capture, spec)
     started = time.monotonic_ns()

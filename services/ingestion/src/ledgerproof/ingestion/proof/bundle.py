@@ -58,13 +58,14 @@ class ProofBundle(_Model):
 
 
 class _ContractView(BaseModel):
-    """The two things the checker reads from a contract; the rest is only fingerprinted."""
+    """What the checker reads from a contract; the rest is only fingerprinted."""
 
     model_config = ConfigDict(extra="ignore", frozen=True, strict=True)
 
     class _Field(BaseModel):
         model_config = ConfigDict(extra="ignore", frozen=True, strict=True)
         name: str
+        role: str | None = None
 
     # Lists: a contract arrives as parsed JSON, and strict mode takes no list for a tuple.
     fields: list[_Field] = Field(min_length=1)
@@ -149,8 +150,33 @@ def locate_fields(raw: bytes, count: int) -> list[FieldLocation]:
     return found
 
 
+def _in_close(
+    manifest: Manifest, view: _ContractView, raw: bytes, by_name: dict[str, FieldLocation]
+) -> bool:
+    """The record's own entity, ledger and period are the manifest's, byte for byte.
+
+    A batch may hold records of other closes (its ``control_totals`` name them), so being in
+    the batch does not make a record part of the close the manifest is about.
+    """
+    close = {
+        "entity": manifest.legal_entity,
+        "ledger": manifest.ledger,
+        "period": manifest.period,
+    }
+    for role, stated in close.items():
+        found = [by_name[f.name] for f in view.fields if f.role == role]
+        if len(found) != 1 or found[0].state != "value":
+            return False
+        at = found[0]
+        if raw[at.offset : at.offset + at.length] != stated.encode():
+            return False
+    return True
+
+
 def verify_record(bundle: ProofBundle, trusted: str, *, allow_dev_key: bool) -> RecordReport:
-    """Check the signature, the contract, the record's framing and key, then its inclusion."""
+    """Check the signature, the contract, the record's framing and key, its inclusion, and
+    that the record belongs to the close the manifest names.
+    """
     manifest = check_signed(bundle.signed, trusted, allow_dev_key=allow_dev_key)
     record = bundle.record
     batches = [b for b in manifest.batches if b.object == record.object]
@@ -189,6 +215,8 @@ def verify_record(bundle: ProofBundle, trusted: str, *, allow_dev_key: bool) -> 
     root = bytes.fromhex(batch.merkle_root)
     if not verify_inclusion(leaf_hash(entry), record.pos, batch.record_count, path, root):
         raise VerificationError(Failure.NOT_INCLUDED, named)
+    if not _in_close(manifest, view, raw, by_name):
+        raise VerificationError(Failure.RECORD_NOT_IN_CLOSE, named)
     return RecordReport(manifest=manifest, batch=batch, pos=record.pos, fields=fields)
 
 

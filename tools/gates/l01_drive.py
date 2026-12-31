@@ -69,6 +69,7 @@ from tools.gates.l01 import (
 __all__ = ["conformance", "fresh", "negative", "slice_run"]
 
 BUCKET: Final = "ledgerproof-proofs"
+SOURCE: Final = "sim_gl"
 CONTRACT_FILE: Final = ROOT / "config" / "sources" / "sim_gl.v1.yaml"
 CONTRACT_SCHEMA: Final = ROOT / "config" / "schemas" / "source-contract.v1.schema.json"
 SETTINGS_FILE: Final = ROOT / "config" / "ingestion" / "capture.v1.yaml"
@@ -98,6 +99,7 @@ class _Stack:
             ),
             objects=S3ObjectStore(BUCKET, s3_access(ROOT / ENV_FILE)),
             kms=self.kms,
+            source_id=SOURCE,
             source=self.source,
             core=ReferenceRecordCore(),
             contracts={self.contract.object: self.contract},
@@ -126,16 +128,17 @@ def _load(lines: int, faults: frozenset[Fault] = frozenset()) -> None:  # pragma
     load(simulate(SLICE_SEED, lines, faults), sim_owner)
 
 
-def run_ref() -> RunRef:
+def run_ref(period: str = "2026-01", close_epoch: int = 1) -> RunRef:
+    """A run of a new tenant. The defaults name the close the simulated bank did close."""
     return RunRef(
         tenant_id=f"t-gate-{_uuid7().hex}",
-        legal_entity="SIM-LE-1",
+        legal_entity="SIM-ENT-A",
         run_id=f"run-{_uuid7().hex}",
-        source_id="sim_gl",
+        source_id=SOURCE,
         ledger="SIM-GL",
-        period="2026-11",
-        close_epoch=1,
-        valid_from="2026-11-30T18:30:00.000000Z",
+        period=period,
+        close_epoch=close_epoch,
+        valid_from="2026-01-31T18:30:00.000000Z",
     )
 
 
@@ -163,8 +166,9 @@ async def _execute(
             )
 
 
-def _run(stack: _Stack) -> tuple[RunRef, RunOutcome, dict[str, object]]:  # pragma: no cover
-    ref = run_ref()
+def _run(
+    stack: _Stack, ref: RunRef
+) -> tuple[RunRef, RunOutcome, dict[str, object]]:  # pragma: no cover
     outcome = asyncio.run(_execute(stack.capture, ref))
     capture = stack.capture(ref.tenant_id)
     run = RunKey(LegalEntity(ref.legal_entity), ref.run_id)
@@ -225,7 +229,7 @@ def slice_run(out: Path, stream: TextIO) -> int:  # pragma: no cover
     target = fresh(out)
     _load(SLICE_LINES)
     stack = _stack()
-    ref, outcome, found = _run(stack)
+    ref, outcome, found = _run(stack, run_ref())
     if outcome.state != "SEALED":
         write_summary(stream, found)
         return 1
@@ -267,7 +271,15 @@ def negative(slice_dir: Path, out: Path, stream: TextIO) -> int:  # pragma: no c
     found: dict[str, object] = {}
     for case, fault in (("drop_row", Fault.DROP_ROW), ("no_totals", Fault.NO_TOTALS)):
         _load(NEGATIVE_LINES, frozenset({fault}))
-        _, _, found[case] = _run(stack)
+        _, _, found[case] = _run(stack, run_ref())
+    _load(NEGATIVE_LINES)
+    unconfirmed = {
+        "unknown_period": run_ref(period="1999-12"),
+        "open_period": run_ref(period="2026-03"),
+        "wrong_epoch": run_ref(close_epoch=2),
+    }
+    for case, ref in unconfirmed.items():
+        _, _, found[case] = _run(stack, ref)
     landing = copy_landing(ROOT / earlier["landing"], target / "flipped")
     flip_one_byte(landing)
     code, report = _verify(

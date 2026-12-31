@@ -40,6 +40,9 @@ The checks run in this order:
 8. The leaf `SHA256(0x00 || entry)` is included at `pos`, for the manifest's `record_count` and
    `merkle_root`. The entry is the canonical leaf entry of ADR-0009, built from the salt, the
    position, the key, the fingerprint and the bytes.
+9. The record belongs to the manifest's close: the bytes of the contract's `entity`, `ledger` and
+   `period` columns are the manifest's `legal_entity`, `ledger` and `period`. Otherwise
+   `RECORD_NOT_IN_CLOSE`. A batch may hold records of other closes.
 
 On success, the report names the source, the close, the cut, the capture window, the acting
 identity, the signing key, the record, and each field's location in `original_bytes`: its

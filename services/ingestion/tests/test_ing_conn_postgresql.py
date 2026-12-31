@@ -482,6 +482,36 @@ def test_describe_health_capabilities_and_close_status() -> None:
     assert source.close_status(absent) == base.CloseStatus(status="UNKNOWN", close_epoch=0)
 
 
+def test_a_close_status_can_be_read_at_a_cut() -> None:
+    fill()
+    source = connector()
+    scope = base.CloseScope(legal_entity="SIM-ENT-A", ledger="SIM-GL", period="2026-01")
+    with cut_of(source) as cut:
+        owner("UPDATE period_status SET status = 'OPEN', close_epoch = 0")
+        assert source.close_status(scope, cut) == base.CloseStatus(status="CLOSED", close_epoch=1)
+        assert source.close_status(scope) == base.CloseStatus(status="OPEN", close_epoch=0)
+    assert refused(lambda: source.close_status(scope, cut)).code is ReasonCode.CUT_LOST
+
+
+@pytest.mark.parametrize("hidden", ["journal_lines", "period_balances", "period_status"])
+def test_rows_a_security_policy_hides_are_an_error_not_an_empty_table(hidden: str) -> None:
+    """A policy filters rows without a word: an empty read would then prove a full close empty."""
+    fill()
+    source = connector()
+    scope = base.CloseScope(legal_entity="SIM-ENT-A", ledger="SIM-GL", period="2026-01")
+    owner(f"ALTER TABLE {hidden} ENABLE ROW LEVEL SECURITY")
+    try:
+        with cut_of(source) as cut:
+            reads: dict[str, Callable[[], object]] = {
+                "journal_lines": partial(source.read_chunk, LINES, cut, None, 5),
+                "period_balances": partial(source.control_totals, LINES, cut),
+                "period_status": partial(source.close_status, scope),
+            }
+            assert refused(reads[hidden]).code.value == "SOURCE_ACCESS_DENIED"
+    finally:
+        owner(f"ALTER TABLE {hidden} DISABLE ROW LEVEL SECURITY")
+
+
 def test_schema_drift_and_bad_requests_are_refused() -> None:
     fill()
     source = connector()

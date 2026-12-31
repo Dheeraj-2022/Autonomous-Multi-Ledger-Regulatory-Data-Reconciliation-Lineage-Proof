@@ -24,7 +24,7 @@ from ledgerproof.core.uuid7 import UUIDv7Generator
 from ledgerproof.ingestion.capture import pipeline
 from ledgerproof.ingestion.capture.chunks import CaptureSettings, frame_records
 from ledgerproof.ingestion.capture.pipeline import Capture, RunSpec
-from ledgerproof.ingestion.connector.base import SourceConnector
+from ledgerproof.ingestion.connector.base import Cut, SourceConnector
 from ledgerproof.ingestion.connector.client import HostClient
 from ledgerproof.ingestion.connectors import postgresql
 from ledgerproof.ingestion.contract.model import SourceContract, load_contract
@@ -50,7 +50,7 @@ from ledgerproof.ingestion.store.settings import (
 from ledgerproof.ingestion.types import LegalEntity, TenantId
 from ledgerproof.testing.bank_simulator.generate import simulate
 from ledgerproof.testing.bank_simulator.load_postgresql import load
-from ledgerproof.testing.bank_simulator.model import Fault, SimLedger
+from ledgerproof.testing.bank_simulator.model import Fault, PeriodStatus, SimLedger
 
 pytestmark = pytest.mark.integration_l01
 
@@ -64,7 +64,8 @@ CONTRACT = load_contract(
 LINES = CONTRACT.object
 FACTORY = "ledgerproof.ingestion.connectors.postgresql:create"
 FAKE_DECODER = Path(__file__).with_name("ing_fake_decoder.py")
-ENTITY = LegalEntity("SIM-LE-1")
+# A close the simulator always has, whatever the size of the ledger: its first entry's.
+ENTITY = LegalEntity("SIM-ENT-A")
 SEED = 7
 SMALL = CaptureSettings(version=1, max_records_per_chunk=7, decode_backoff_s=0)
 CLOCK = SystemClock()
@@ -159,6 +160,7 @@ def make(tenant: TenantId, objects: S3ObjectStore, kms: DevKms) -> Make:
             store=CaptureStore(meta_dsn("ingest_app"), tenant),
             objects=objects if store is None else store,
             kms=kms,
+            source_id="sim_gl",
             source=postgresql.PostgresConnector(source_config(*contracts))
             if source is None
             else source,
@@ -175,14 +177,22 @@ def soon() -> datetime:
     return CLOCK.now() + timedelta(minutes=10)
 
 
-def new_run(capture: Capture, period: str = "2026-11", epoch: int = 1) -> RunKey:
+def new_run(
+    capture: Capture,
+    period: str = "2026-01",
+    epoch: int = 1,
+    *,
+    entity: str = ENTITY,
+    ledger: str = "SIM-GL",
+    source_id: str = "sim_gl",
+) -> RunKey:
     spec = RunSpec(
-        run=RunKey(legal_entity=ENTITY, run_id=f"run-{uuid7().hex}"),
-        source_id="sim_gl",
-        ledger="SIM-GL",
+        run=RunKey(legal_entity=LegalEntity(entity), run_id=f"run-{uuid7().hex}"),
+        source_id=source_id,
+        ledger=ledger,
         period=period,
         close_epoch=epoch,
-        valid_from=datetime(2026, 11, 30, 18, 30, tzinfo=UTC),
+        valid_from=datetime(2026, 1, 31, 18, 30, tzinfo=UTC),
     )
     return pipeline.open_run(capture, spec)
 
@@ -282,13 +292,19 @@ def test_missing_totals_are_unprovable(make: Make) -> None:
     assert (proof.reason, proof.grade) == ("NO_SUMS", None)
 
 
+def empty_close(ledger: SimLedger) -> PeriodStatus:
+    """The closed period with nothing in it: after every generated one."""
+    return max(ledger.statuses, key=lambda status: status.period)
+
+
 def test_empty_object_is_complete(make: Make) -> None:
-    fill(frozenset({Fault.EMPTY_PERIOD}))
+    """The source states the period as closed, and has no line and no balance at all."""
+    close = empty_close(fill(frozenset({Fault.EMPTY_PERIOD})))
     with session(sim_dsn("sim_owner")) as owner:
         owner.execute("DELETE FROM public.journal_lines")
         owner.execute("DELETE FROM public.period_balances")
     capture = make()
-    run = new_run(capture)
+    run = new_run(capture, close.period, entity=close.legal_entity, ledger=close.ledger)
     assert pipeline.capture_run(capture, run, deadline=soon()) is Completeness.COMPLETE
     (batch,) = capture.store.batches(run)
     proof = capture.store.proof(run, batch.batch_key)
@@ -347,6 +363,100 @@ def test_a_rejected_record_holds_the_run(make: Make) -> None:
     finally:
         with session(sim_dsn("sim_owner")) as owner:
             owner.execute("DROP TABLE public.t_capture_bad")
+
+
+# ---------------------------------------------------------------- the close itself
+
+
+@pytest.mark.parametrize(
+    ("close", "stated"),
+    [
+        (("SIM-LE-1", "2026-01", 1), "UNKNOWN"),  # no such entity at the source
+        (("SIM-ENT-A", "2026-11", 1), "UNKNOWN"),  # no such period
+        (("SIM-ENT-A", "2026-03", 1), "OPEN"),  # not closed yet
+        (("SIM-ENT-A", "2026-01", 2), "CLOSED"),  # closed, but at another epoch
+    ],
+)
+def test_a_close_the_source_does_not_confirm_is_refused(
+    make: Make, tenant: TenantId, close: tuple[str, str, int], stated: str
+) -> None:
+    """Otherwise the manifest would sign a close that does not exist."""
+    entity, period, epoch = close
+    fill()
+    capture = make()
+    run = new_run(capture, period, epoch, entity=entity)
+    try:
+        with pytest.raises(IngestError) as caught:
+            pipeline.pin(capture, run, deadline=soon())
+    finally:
+        cut = capture.store.cut(run)
+        if cut is not None:
+            capture.source.release_cut(cut)
+    assert caught.value.code.value == "CLOSE_NOT_CONFIRMED"
+    assert caught.value.ids["status"] == stated
+    assert state(capture, run) is RunState.DETECTED
+    assert capture.store.batches(run) == []
+    assert audit_rows(tenant) == []
+
+
+def test_a_run_for_another_source_is_refused(make: Make) -> None:
+    """The manifest signs ``source_id``: it must be the source this capture really reads."""
+    capture = make()
+    with pytest.raises(IngestError) as caught:
+        new_run(capture, source_id="other_gl")
+    assert caught.value.code is ReasonCode.SOURCE_REQUEST_INVALID
+
+
+class ClosesAfterTheCut(postgresql.PostgresConnector):
+    """The source changes a period's status right after the cut is taken."""
+
+    then = "OPEN"
+
+    def acquire_cut(self) -> Cut:
+        cut = super().acquire_cut()
+        with session(sim_dsn("sim_owner")) as owner:
+            owner.execute(
+                "UPDATE public.period_status SET status = %s, close_epoch = 1", (self.then,)
+            )
+        return cut
+
+
+@pytest.mark.parametrize(
+    ("period", "then", "confirmed"), [("2026-01", "OPEN", True), ("2026-03", "CLOSED", False)]
+)
+def test_the_close_is_read_at_the_cut(make: Make, period: str, then: str, confirmed: bool) -> None:
+    fill()
+    source = ClosesAfterTheCut(source_config())
+    source.then = then
+    capture = make(source=source)
+    run = new_run(capture, period)
+    try:
+        if confirmed:
+            pipeline.pin(capture, run, deadline=soon())
+            assert state(capture, run) is RunState.PINNED
+        else:
+            with pytest.raises(IngestError) as caught:
+                pipeline.pin(capture, run, deadline=soon())
+            assert caught.value.code.value == "CLOSE_NOT_CONFIRMED"
+    finally:
+        cut = capture.store.cut(run)
+        assert cut is not None
+        capture.source.release_cut(cut)
+
+
+def test_the_audit_chain_says_the_close_was_confirmed(make: Make, tenant: TenantId) -> None:
+    fill(lines=10)
+    capture = make()
+    capture.source.release_cut(pipeline.pin(capture, new_run(capture), deadline=soon()))
+    ((kind, payload),) = audit_rows(tenant)
+    assert kind == "pin"
+    assert json.loads(payload)["close"] == {
+        "legal_entity": "SIM-ENT-A",
+        "ledger": "SIM-GL",
+        "period": "2026-01",
+        "close_epoch": 1,
+        "status": "CLOSED",
+    }
 
 
 # ---------------------------------------------------------------- cut, retries and crashes

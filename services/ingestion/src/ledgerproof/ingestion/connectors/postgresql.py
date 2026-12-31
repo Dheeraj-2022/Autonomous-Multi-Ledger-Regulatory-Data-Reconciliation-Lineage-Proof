@@ -230,6 +230,9 @@ def pin_session(connection: psycopg.Connection, config: PostgresConfig) -> None:
     """Fix every setting that changes the text of a value, and every time limit."""
     settings = {
         **TEXT_SETTINGS,
+        # A row-security policy that applies to this role raises an error. By default it would
+        # hide rows without a word, and an empty read of a full ledger would prove "complete".
+        "row_security": "off",
         "bytea_output": "hex",
         "extra_float_digits": "1",
         "search_path": "",
@@ -354,6 +357,8 @@ class PostgresConnector:
                 yield connection
         except psycopg.errors.QueryCanceled:
             raise IngestError(ReasonCode.SOURCE_TIMEOUT) from None
+        except psycopg.errors.InsufficientPrivilege:  # a grant or a policy: no retry helps
+            raise IngestError(ReasonCode.SOURCE_ACCESS_DENIED) from None
         except psycopg.Error as error:
             raise IngestError(ReasonCode.SOURCE_FAILED, sqlstate=error.sqlstate or "none") from None
 
@@ -610,12 +615,12 @@ class PostgresConnector:
                 scale=0,
             )
 
-    def close_status(self, scope: base.CloseScope) -> base.CloseStatus:
+    def close_status(self, scope: base.CloseScope, cut: base.Cut | None = None) -> base.CloseStatus:
         query = sql.SQL(
             "SELECT status, close_epoch FROM {}"
             " WHERE legal_entity = %s AND ledger = %s AND period = %s"
         ).format(sql.Identifier(self.config.schema_name, self.config.status_table))
-        with self._session() as connection:
+        with self._session() if cut is None else self._at(cut) as connection:
             rows = connection.execute(
                 query, (scope.legal_entity, scope.ledger, scope.period)
             ).fetchall()

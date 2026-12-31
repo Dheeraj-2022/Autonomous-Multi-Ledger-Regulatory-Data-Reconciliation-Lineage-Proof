@@ -122,8 +122,8 @@ class RowsConnector:
             ),
         )
 
-    def close_status(self, scope: base.CloseScope) -> base.CloseStatus:
-        return base.CloseStatus(status="CLOSED", close_epoch=1)
+    def close_status(self, scope: base.CloseScope, cut: base.Cut | None = None) -> base.CloseStatus:
+        return base.CloseStatus(status="CLOSED", close_epoch=1 if cut is None else 2)
 
     def release_cut(self, cut: base.Cut) -> None:
         self.live.discard(cut.value)

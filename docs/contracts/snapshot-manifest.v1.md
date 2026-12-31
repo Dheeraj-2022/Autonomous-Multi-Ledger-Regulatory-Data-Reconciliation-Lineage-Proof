@@ -21,7 +21,7 @@ code is `ledgerproof.ingestion.proof.manifest`.
 
 | Field | Meaning |
 |---|---|
-| `tenant_id`, `legal_entity`, `source_id`, `ledger`, `period`, `close_epoch` | The close that was captured. |
+| `tenant_id`, `legal_entity`, `source_id`, `ledger`, `period`, `close_epoch` | The close that was captured. The source, asked at the cut, said it is closed at `close_epoch`; a run it does not confirm fails with `CLOSE_NOT_CONFIRMED` before a record is read. |
 | `snapshot_version`, `supersedes` | Version 1, 2, ... of this close. `supersedes` is the version this one replaces, or null. |
 | `prev_manifest_sha256` | The last manifest sealed for this tenant, entity and source, or null for the first. Each manifest has at most one successor; a database index enforces it. |
 | `cut{kind,value,strength}` | The one cut the run read at. `strength` is `SNAPSHOT`, `QUIESCED` or `HIGH_WATER`. |
@@ -34,6 +34,11 @@ code is `ledgerproof.ingestion.proof.manifest`.
 | `signing_key{id,class}` | `class` is `kms`, or `dev-key` for a local development key. `lpi-verify` refuses a `dev-key` manifest unless it is given `--allow-dev-key`. |
 
 ## 3. A batch
+
+A batch is a whole source object read at the cut, so it may hold records of other closes. They
+are committed like the rest, and `control_totals` names every entity, ledger and period the
+source gave a figure for. The manifest makes its statement about the close in section 2 only:
+`lpi-verify record` refuses a record of any other close (`RECORD_NOT_IN_CLOSE`).
 
 | Field | Meaning |
 |---|---|

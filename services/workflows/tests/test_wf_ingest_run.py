@@ -154,6 +154,7 @@ def make_capture(
         store=CaptureStore(meta_dsn("ingest_app"), TenantId(tenant)),
         objects=S3ObjectStore("ledgerproof-l01-test", s3_access(ENV_FILE)),
         kms=kms,
+        source_id="sim_gl",
         source=source or connector(),
         core=ReferenceRecordCore(),
         contracts={CONTRACT.object: CONTRACT},
@@ -165,13 +166,13 @@ def make_capture(
 def new_ref() -> RunRef:
     return RunRef(
         tenant_id=f"t-{uuid7().hex}",
-        legal_entity="SIM-LE-1",
+        legal_entity="SIM-ENT-A",
         run_id=f"run-{uuid7().hex}",
         source_id="sim_gl",
         ledger="SIM-GL",
-        period="2026-11",
+        period="2026-01",
         close_epoch=1,
-        valid_from="2026-11-30T18:30:00.000000Z",
+        valid_from="2026-01-31T18:30:00.000000Z",
     )
 
 
