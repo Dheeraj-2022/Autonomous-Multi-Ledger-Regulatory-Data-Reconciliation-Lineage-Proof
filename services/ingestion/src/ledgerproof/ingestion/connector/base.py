@@ -6,12 +6,14 @@ reason code and identifiers, never a row value or a credential.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 from ledgerproof.ingestion.states import CutStrength, Independence
 from ledgerproof.ingestion.types import ObjectName
+
+CHUNK_BYTES: Final = 16 * 1024 * 1024  # what a reader takes at once if it does not say
 
 
 class _Model(BaseModel):
@@ -115,8 +117,19 @@ class SourceConnector(Protocol):
 
     def acquire_cut(self) -> Cut: ...
 
-    def read_chunk(self, obj: ObjectName, cut: Cut, after: bytes | None, limit: int) -> RawChunk:
-        """Up to ``limit`` records with a native key above ``after``. None left: empty."""
+    def read_chunk(
+        self,
+        obj: ObjectName,
+        cut: Cut,
+        after: bytes | None,
+        limit: int,
+        *,
+        max_bytes: int = CHUNK_BYTES,
+    ) -> RawChunk:
+        """Records with a native key above ``after``: at most ``limit`` of them, and at most
+        ``max_bytes`` of frames, but always one if there is one. The connector may stop sooner.
+        Empty only when none is left.
+        """
         ...
 
     def control_totals(self, obj: ObjectName, cut: Cut) -> tuple[ControlTotal, ...]: ...

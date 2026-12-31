@@ -87,6 +87,7 @@ class Request(_Message):
     cut: base.Cut | None = None
     after: bytes | None = None
     limit: int | None = None
+    max_bytes: int = base.CHUNK_BYTES
     scope: base.CloseScope | None = None
 
 
@@ -166,7 +167,9 @@ def _call(connector: base.SourceConnector, request: Request) -> object:  # noqa:
         case "describe" if obj is not None:
             return connector.describe(obj)
         case "read_chunk" if obj is not None and cut is not None and request.limit is not None:
-            return connector.read_chunk(obj, cut, request.after, request.limit)
+            return connector.read_chunk(
+                obj, cut, request.after, request.limit, max_bytes=request.max_bytes
+            )
         case "control_totals" if obj is not None and cut is not None:
             return connector.control_totals(obj, cut)
         case "close_status" if request.scope is not None:

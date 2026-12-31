@@ -26,6 +26,16 @@ HexBytes = Annotated[
 Fingerprint = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 # Printable ASCII only: a manifest's text reaches an auditor's terminal.
 Text = Annotated[str, StringConstraints(pattern=r"^[ -~]{1,256}$")]
+# A name as a source holds it, in any script, and possibly empty. It never holds a control
+# character or one that hides or reorders text; U+200C and U+200D stay legal, because Indic
+# scripts spell with them. The JSON Schema has the same pattern.
+Name = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[^\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f"
+        r"\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]{0,256}$"
+    ),
+]
 Timestamp = Annotated[
     str,
     StringConstraints(
@@ -73,13 +83,15 @@ class TypedFact(_Model):
 
 
 class TotalFact(_Model):
-    """A figure the source stated. ``unscaled`` is a decimal integer string."""
+    """A figure the source stated, about any scope in the batch: the names are the source's
+    own. ``unscaled`` is a decimal integer string.
+    """
 
     total_name: Literal["debit", "credit", "line_count"]
     independence: Literal["LEDGER_BALANCE", "FILE_TRAILER", "SOURCE_AGGREGATE"]
-    legal_entity: Text
-    ledger: Text
-    period: Text
+    legal_entity: Name
+    ledger: Name
+    period: Name
     currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None
     unscaled: Annotated[str, StringConstraints(pattern=r"^-?(?:0|[1-9][0-9]{0,79})$")]
     scale: Annotated[int, Field(ge=0, le=38)]

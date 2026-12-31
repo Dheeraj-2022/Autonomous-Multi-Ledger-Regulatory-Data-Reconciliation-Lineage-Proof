@@ -93,6 +93,9 @@ def _check_object(source: base.SourceConnector, obj: ObjectName, cut: base.Cut) 
         last = ends[stop - 1] if stop else 0
         return got_keys == keys[start:stop] and data == whole[first:last]
 
+    if keys:  # a reader with little room still gets a record, and no more than fits
+        narrow = source.read_chunk(obj, cut, None, _LARGE_PAGE, max_bytes=1)
+        _require(list(narrow.native_keys) == keys[:1], "bytes")
     # The same bytes whatever the page size and wherever a reader starts again.
     _require(same_from(0, read(_SMALL_PAGE, None, SMALL_SAMPLE_PAGES)), "restart")
     if keys:

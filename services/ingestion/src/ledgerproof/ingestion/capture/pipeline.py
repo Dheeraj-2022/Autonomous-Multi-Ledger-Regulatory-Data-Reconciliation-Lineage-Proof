@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import Final, TypeVar
 
 import pyarrow as pa
+from pydantic import TypeAdapter, ValidationError
 
 from ledgerproof.core.canonical import CanonicalValue, canonical_bytes
 from ledgerproof.core.clock import Clock
@@ -50,6 +51,7 @@ from ledgerproof.ingestion.contract.model import SourceContract
 from ledgerproof.ingestion.decode.protocol import DecodeResult, RecordCore
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
 from ledgerproof.ingestion.proof.commit import BatchScope, batch_key, batch_salt_message
+from ledgerproof.ingestion.proof.manifest import TotalFact
 from ledgerproof.ingestion.proof.merkle import leaf_hash, tree_head
 from ledgerproof.ingestion.states import Completeness, RunState
 from ledgerproof.ingestion.store.capture_store import (
@@ -89,6 +91,7 @@ __all__ = [
     "pin",
     "prove",
     "release_cut",
+    "signable_totals",
 ]
 
 DECODER: Final = "python-reference/1"
@@ -107,6 +110,7 @@ _ORDER: Final = (
     RunState.PUBLISHED,
 )
 _WORST_FIRST: Final = (Completeness.INCOMPLETE, Completeness.UNPROVABLE, Completeness.COMPLETE)
+_TOTALS: Final = TypeAdapter(tuple[TotalFact, ...])
 _T = TypeVar("_T")
 
 
@@ -381,7 +385,8 @@ def extract_next(capture: Capture, run: RunKey, obj: str, *, deadline: datetime)
 
     def read() -> RawChunk:
         limit = capture.settings.max_records_per_chunk
-        return capture.source.read_chunk(ObjectName(obj), cut, after, limit)
+        room = capture.settings.max_chunk_bytes
+        return capture.source.read_chunk(ObjectName(obj), cut, after, limit, max_bytes=room)
 
     chunk = _with_source(capture, run, read)
     spans = check_chunk(chunk, contract, capture.settings)
@@ -434,6 +439,16 @@ def extract_next(capture: Capture, run: RunKey, obj: str, *, deadline: datetime)
     return Progress(done=False, chunks=seq + 1, records=first + len(spans))
 
 
+def signable_totals(body: bytes, obj: str) -> tuple[TotalFact, ...]:
+    """The stated figures as the manifest signs them. One it cannot hold is refused here, when
+    it is read: at the seal, the whole capture would already have been done for nothing.
+    """
+    try:
+        return _TOTALS.validate_json(body)
+    except ValidationError:  # its text quotes the source's figure
+        raise IngestError(ReasonCode.TOTAL_NOT_SIGNABLE, object=obj) from None
+
+
 def _end_batch(
     capture: Capture,
     run: RunKey,
@@ -451,6 +466,7 @@ def _end_batch(
 
     stated = _with_source(capture, run, totals)
     body = canonical_bytes([total.model_dump(mode="json") for total in stated])
+    signable_totals(body, obj)
     payload: dict[str, CanonicalValue] = {
         "t": "lp/audit/batch-end/1",
         "run": run.run_id,

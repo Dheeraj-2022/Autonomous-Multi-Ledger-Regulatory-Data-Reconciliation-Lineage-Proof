@@ -166,9 +166,17 @@ class HostClient:
         return _as(base.Cut, self._call(host.Request(method="acquire_cut")))
 
     def read_chunk(
-        self, obj: ObjectName, cut: base.Cut, after: bytes | None, limit: int
+        self,
+        obj: ObjectName,
+        cut: base.Cut,
+        after: bytes | None,
+        limit: int,
+        *,
+        max_bytes: int = base.CHUNK_BYTES,
     ) -> base.RawChunk:
-        request = host.Request(method="read_chunk", obj=obj, cut=cut, after=after, limit=limit)
+        request = host.Request(
+            method="read_chunk", obj=obj, cut=cut, after=after, limit=limit, max_bytes=max_bytes
+        )
         return _as(base.RawChunk, self._call(request))
 
     def control_totals(self, obj: ObjectName, cut: base.Cut) -> tuple[base.ControlTotal, ...]:

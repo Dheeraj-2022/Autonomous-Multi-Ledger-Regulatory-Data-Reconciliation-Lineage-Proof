@@ -47,8 +47,7 @@ from ledgerproof.ingestion.errors import IngestError, ReasonCode
 from ledgerproof.ingestion.states import CutStrength, Independence
 from ledgerproof.ingestion.types import ObjectName
 
-MAX_LIMIT: Final = 10_000
-CHUNK_BUDGET_BYTES: Final = 32 * 1024 * 1024  # a chunk stops before it passes this
+MAX_LIMIT: Final = 10_000  # the most records one read gives, whatever it is asked for
 KEEPER_ARGV: Sequence[str] = (
     sys.executable,
     "-I",
@@ -517,9 +516,15 @@ class PostgresConnector:
         return lines[0] if lines else b""
 
     def read_chunk(
-        self, obj: ObjectName, cut: base.Cut, after: bytes | None, limit: int
+        self,
+        obj: ObjectName,
+        cut: base.Cut,
+        after: bytes | None,
+        limit: int,
+        *,
+        max_bytes: int = base.CHUNK_BYTES,
     ) -> base.RawChunk:
-        if not 1 <= limit <= MAX_LIMIT:
+        if limit < 1 or max_bytes < 1:
             raise IngestError(ReasonCode.SOURCE_REQUEST_INVALID, object=obj)
         with self._at(cut) as connection:
             self.reader_pid = connection.info.backend_pid
@@ -537,8 +542,8 @@ class PostgresConnector:
                 columns, source.table, where, source.key_terms()
             )
             with text_cursor(connection) as cursor:
-                cursor.execute(query, [*bound, limit])
-                records, keys, ordered = _frame_rows(cursor, source)
+                cursor.execute(query, [*bound, min(limit, MAX_LIMIT)])
+                records, keys, ordered = _frame_rows(cursor, source, max_bytes)
         check_increasing(previous, ordered, obj)
         return base.RawChunk(data=b"".join(records), native_keys=tuple(keys))
 
@@ -659,9 +664,9 @@ def _reap(keeper: subprocess.Popen[bytes]) -> None:
 
 
 def _frame_rows(
-    cursor: psycopg.ServerCursor[tuple[object, ...]], source: _Object
+    cursor: psycopg.ServerCursor[tuple[object, ...]], source: _Object, max_bytes: int
 ) -> tuple[list[bytes], list[bytes], list[Key]]:
-    """Each row as a frame and its native key, until the byte budget is reached."""
+    """Each row as a frame and its native key: the first, then as many as fit ``max_bytes``."""
     records: list[bytes] = []
     keys: list[bytes] = []
     ordered: list[Key] = []
@@ -671,7 +676,7 @@ def _frame_rows(
         for row in rows:
             columns = frame_columns(row)
             record = encode_frame(columns)
-            if records and size + len(record) > CHUNK_BUDGET_BYTES:
+            if records and size + len(record) > max_bytes:
                 return records, keys, ordered
             ordered.append(source.key_values(columns))
             keys.append(native_key(Frame(0, len(record), columns), positions))

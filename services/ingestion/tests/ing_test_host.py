@@ -78,7 +78,13 @@ class RowsConnector:
         return base.Cut(kind="test", value=value, strength=CutStrength.SNAPSHOT)
 
     def read_chunk(
-        self, obj: ObjectName, cut: base.Cut, after: bytes | None, limit: int
+        self,
+        obj: ObjectName,
+        cut: base.Cut,
+        after: bytes | None,
+        limit: int,
+        *,
+        max_bytes: int = base.CHUNK_BYTES,
     ) -> base.RawChunk:
         if cut.value not in self.live and self.mode != "never_lost":
             raise IngestError(ReasonCode.CUT_LOST, object=obj)
@@ -93,7 +99,10 @@ class RowsConnector:
         start = 0 if after is None else bisect.bisect_right(self.keys, after)
         for index in range(start, len(self.records)):
             key, record, found = self.rows[index][0], self.records[index], self.keys[index]
+            size = sum(map(len, records)) + len(record)
             if len(keys) == limit:
+                break
+            if records and size > max_bytes and self.mode != "ignores_max_bytes":
                 break
             if skip:  # an off-by-one on resuming: the first record after ``after`` is lost
                 skip = False

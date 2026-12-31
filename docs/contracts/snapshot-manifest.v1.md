@@ -48,7 +48,7 @@ source gave a figure for. The manifest makes its statement about the close in se
 | `capture_log_sha256` | SHA-256 of the batch's capture log (section 4). |
 | `typed{decoder_version, logical_sha256}` | The decoder that made the typed Parquet, and a digest of its rows (section 5). |
 | `completeness` | The batch's verdict: `COMPLETE` in Phase 1. |
-| `control_totals[]` | The source's own figures, as stated. `unscaled` is a decimal integer string. |
+| `control_totals[]` | The source's own figures, as stated. `unscaled` is a decimal integer string. `legal_entity`, `ledger` and `period` are the source's own names: any script, 0 to 256 characters, no control character and none that hides or reorders text. A figure that does not fit this table (or a currency that is not three capital letters, or a scale above 38) fails the run with `TOTAL_NOT_SIGNABLE` when it is read. |
 | `quarantined` | Chunks quarantined: 0 in Phase 1. |
 
 ## 4. The capture log

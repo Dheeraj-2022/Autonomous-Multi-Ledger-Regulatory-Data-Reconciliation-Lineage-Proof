@@ -110,10 +110,12 @@ def read_all(
     obj: ObjectName = LINES,
     limit: int = 7,
     after: bytes | None = None,
+    *,
+    max_bytes: int = base.CHUNK_BYTES,
 ) -> tuple[bytes, list[bytes]]:
     data, keys = b"", list[bytes]()
     for _ in range(1000):
-        chunk = source.read_chunk(obj, cut, after, limit)
+        chunk = source.read_chunk(obj, cut, after, limit, max_bytes=max_bytes)
         if not chunk.native_keys:
             return data, keys
         data += chunk.data
@@ -516,9 +518,9 @@ def test_schema_drift_and_bad_requests_are_refused() -> None:
     fill()
     source = connector()
     with cut_of(source) as cut:
-        for limit in (0, postgresql.MAX_LIMIT + 1):
-            error = refused(partial(source.read_chunk, LINES, cut, None, limit))
-            assert error.code is ReasonCode.SOURCE_REQUEST_INVALID
+        for limit, max_bytes in ((0, 1), (-1, 1), (1, 0)):
+            read = partial(source.read_chunk, LINES, cut, None, limit, max_bytes=max_bytes)
+            assert refused(read).code is ReasonCode.SOURCE_REQUEST_INVALID
         for after in (b"junk", b"\x00\x00"):
             error = refused(partial(source.read_chunk, LINES, cut, after, 1))
             assert error.code is ReasonCode.SOURCE_REQUEST_INVALID
@@ -542,15 +544,29 @@ def test_schema_drift_and_bad_requests_are_refused() -> None:
             assert error.code is ReasonCode.SOURCE_SCHEMA_MISMATCH
 
 
-def test_a_chunk_stops_at_its_byte_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_chunk_stops_at_the_bytes_it_is_given() -> None:
     fill(lines=10)
     source = connector()
     with cut_of(source) as cut:
         data, keys = read_all(source, cut)
-        monkeypatch.setattr(postgresql, "CHUNK_BUDGET_BYTES", 300)
-        small = source.read_chunk(LINES, cut, None, 100)
+        small = source.read_chunk(LINES, cut, None, 100, max_bytes=300)
         assert 0 < len(small.native_keys) < len(keys)
-        assert read_all(source, cut, limit=100) == (data, keys)
+        assert len(small.data) <= 300
+        assert read_all(source, cut, limit=100, max_bytes=300) == (data, keys)
+        # A record wider than that still comes, alone: the caller must see it to refuse it.
+        assert len(source.read_chunk(LINES, cut, None, 100, max_bytes=1).native_keys) == 1
+
+
+def test_a_limit_above_the_connectors_own_gives_fewer_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The settings allow 50,000 records a chunk; a run must not fail on a legal setting."""
+    fill(lines=10)
+    source = connector()
+    monkeypatch.setattr(postgresql, "MAX_LIMIT", 4)
+    with cut_of(source) as cut:
+        assert len(source.read_chunk(LINES, cut, None, 100).native_keys) == 4
+        assert len(read_all(source, cut, limit=100)[1]) == 10
 
 
 def test_a_slow_query_times_out() -> None:

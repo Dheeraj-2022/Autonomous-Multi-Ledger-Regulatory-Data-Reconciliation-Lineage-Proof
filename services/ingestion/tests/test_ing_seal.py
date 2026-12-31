@@ -16,6 +16,7 @@ from typing import Any, cast
 
 import psycopg
 import pytest
+from psycopg import sql
 from pydantic import SecretStr
 
 from ledgerproof.core.clock import SystemClock
@@ -127,8 +128,7 @@ def soon() -> datetime:
     return CLOCK.now() + timedelta(minutes=10)
 
 
-def proved_run(capture: Capture, faults: frozenset[Fault] = frozenset(), lines: int = 12) -> RunKey:
-    load(simulate(7, lines, faults), sim_dsn("sim_owner"))
+def opened_run(capture: Capture) -> RunKey:
     spec = RunSpec(
         run=RunKey(legal_entity=ENTITY, run_id=f"run-{uuid7().hex}"),
         source_id="sim_gl",
@@ -137,7 +137,12 @@ def proved_run(capture: Capture, faults: frozenset[Fault] = frozenset(), lines: 
         close_epoch=1,
         valid_from=datetime(2026, 1, 31, 18, 30, tzinfo=UTC),
     )
-    run = pipeline.open_run(capture, spec)
+    return pipeline.open_run(capture, spec)
+
+
+def proved_run(capture: Capture, faults: frozenset[Fault] = frozenset(), lines: int = 12) -> RunKey:
+    load(simulate(7, lines, faults), sim_dsn("sim_owner"))
+    run = opened_run(capture)
     pipeline.capture_run(capture, run, deadline=soon())
     return run
 
@@ -193,6 +198,31 @@ def test_a_complete_run_seals_once_with_a_signed_manifest(capture: Capture, kms:
     before = audit_kinds(capture)
     assert seal.seal(capture, run, identity=WORKER, deadline=soon()) == sealed
     assert audit_kinds(capture) == before
+
+
+def test_names_that_are_not_ascii_seal_and_verify(
+    capture: Capture, kms: DevKms, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Another entity in the table has an accent in its name: that cannot stop this close."""
+    name = "Société Générale Zürich"
+    load(simulate(7, 12, frozenset()), sim_dsn("sim_owner"))
+    with session(sim_dsn("sim_owner")) as owner:
+        for table in ("journal_lines", "period_balances"):
+            renamed = owner.execute(
+                sql.SQL("UPDATE public.{} SET legal_entity = %s WHERE legal_entity = %s").format(
+                    sql.Identifier(table)
+                ),
+                (name, "SIM-ENT-B"),
+            )
+            assert renamed.rowcount > 0
+    run = opened_run(capture)
+    assert pipeline.capture_run(capture, run, deadline=soon()) is Completeness.COMPLETE
+    sealed = seal.seal(capture, run, identity=WORKER, deadline=soon())
+    assert name in {t.legal_entity for t in sealed.manifest.batches[0].control_totals}
+    manifest = seal.export_landing(capture, sealed, tmp_path / "landing")
+    argv = ["batch", str(manifest), "--landing", str(tmp_path / "landing")]
+    code, report = run_cli(capsys, *argv, "--trust-key", trusted(kms), "--allow-dev-key")
+    assert (code, report["verdict"]) == (0, "VERIFIED")
 
 
 def test_only_complete_seals(capture: Capture) -> None:

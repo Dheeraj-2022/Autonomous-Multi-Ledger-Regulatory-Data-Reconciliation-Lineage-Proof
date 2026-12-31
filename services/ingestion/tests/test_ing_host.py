@@ -74,6 +74,7 @@ def test_every_method_crosses_the_process_boundary() -> None:
         local = support.RowsConnector("{}")
         local_cut = local.acquire_cut()
         assert first == local.read_chunk(ROWS, local_cut, None, 4)
+        assert len(remote.read_chunk(ROWS, cut, None, 4, max_bytes=1).native_keys) == 1
         rest = remote.read_chunk(ROWS, cut, first.native_keys[-1], 100)
         assert len(rest.native_keys) == 5
         assert remote.control_totals(ROWS, cut)[0].unscaled == 10**45
@@ -248,6 +249,7 @@ def test_conformance_passes_a_sound_connector_in_and_out_of_process() -> None:
         ("small_restart_skips", "restart"),
         ("small_pages_end_early", "restart"),
         ("never_lost", "release"),
+        ("ignores_max_bytes", "bytes"),
     ],
 )
 def test_conformance_catches_each_defect(mode: str, check: str) -> None:

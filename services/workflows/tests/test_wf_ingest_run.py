@@ -35,7 +35,7 @@ from ledgerproof.core.uuid7 import UUIDv7Generator
 from ledgerproof.ingestion.activities import NOT_OPENED, IngestActivities
 from ledgerproof.ingestion.capture.chunks import CaptureSettings, frame_records
 from ledgerproof.ingestion.capture.pipeline import Capture
-from ledgerproof.ingestion.connector.base import Cut, RawChunk
+from ledgerproof.ingestion.connector.base import CHUNK_BYTES, Cut, RawChunk
 from ledgerproof.ingestion.connectors import postgresql
 from ledgerproof.ingestion.connectors.postgresql_keeper import APPLICATION_NAME
 from ledgerproof.ingestion.contract.model import load_contract
@@ -406,11 +406,19 @@ class LosesTheCut(postgresql.PostgresConnector):
 
     reads = 0
 
-    def read_chunk(self, obj: ObjectName, cut: Cut, after: bytes | None, limit: int) -> RawChunk:
+    def read_chunk(
+        self,
+        obj: ObjectName,
+        cut: Cut,
+        after: bytes | None,
+        limit: int,
+        *,
+        max_bytes: int = CHUNK_BYTES,
+    ) -> RawChunk:
         self.reads += 1
         if self.reads == 2:
             self.release_cut(cut)
-        return super().read_chunk(obj, cut, after, limit)
+        return super().read_chunk(obj, cut, after, limit, max_bytes=max_bytes)
 
 
 def test_a_lost_cut_abandons_the_run(kms: DevKms, ledger: SimLedger) -> None:
@@ -499,11 +507,19 @@ class DownForAWhile(postgresql.PostgresConnector):
 
     refusals = 0
 
-    def read_chunk(self, obj: ObjectName, cut: Cut, after: bytes | None, limit: int) -> RawChunk:
+    def read_chunk(
+        self,
+        obj: ObjectName,
+        cut: Cut,
+        after: bytes | None,
+        limit: int,
+        *,
+        max_bytes: int = CHUNK_BYTES,
+    ) -> RawChunk:
         if self.refusals < 6:
             self.refusals += 1
             raise IngestError(ReasonCode.SOURCE_FAILED)
-        return super().read_chunk(obj, cut, after, limit)
+        return super().read_chunk(obj, cut, after, limit, max_bytes=max_bytes)
 
 
 def test_a_run_outlasts_a_source_outage(kms: DevKms, ledger: SimLedger) -> None:

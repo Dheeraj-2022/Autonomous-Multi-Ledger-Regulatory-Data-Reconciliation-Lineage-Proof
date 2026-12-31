@@ -24,7 +24,7 @@ from ledgerproof.core.uuid7 import UUIDv7Generator
 from ledgerproof.ingestion.capture import pipeline
 from ledgerproof.ingestion.capture.chunks import CaptureSettings, frame_records
 from ledgerproof.ingestion.capture.pipeline import Capture, RunSpec
-from ledgerproof.ingestion.connector.base import Cut, SourceConnector
+from ledgerproof.ingestion.connector.base import ControlTotal, Cut, SourceConnector
 from ledgerproof.ingestion.connector.client import HostClient
 from ledgerproof.ingestion.connectors import postgresql
 from ledgerproof.ingestion.contract.model import SourceContract, load_contract
@@ -290,6 +290,69 @@ def test_missing_totals_are_unprovable(make: Make) -> None:
     proof = capture.store.proof(run, batch.batch_key)
     assert proof is not None
     assert (proof.reason, proof.grade) == ("NO_SUMS", None)
+
+
+def test_wide_rows_are_captured_in_smaller_chunks(make: Make) -> None:
+    """The source stops a chunk at the setting's bytes; it used to stop at its own, larger
+    figure, and the capture then refused every chunk of a table with wide rows for good."""
+    fill()
+    with session(sim_dsn("sim_owner")) as owner:
+        owner.execute("UPDATE public.journal_lines SET description = repeat('x', 1800)")
+    capture = make(settings=CaptureSettings(version=1, max_chunk_bytes=8192, decode_backoff_s=0))
+    run = new_run(capture)
+    assert pipeline.capture_run(capture, run, deadline=soon()) is Completeness.COMPLETE
+    (batch,) = capture.store.batches(run)
+    landed = capture.store.landed(run, batch.batch_key)
+    assert sum(chunk.record_count for chunk in landed) == 40
+    assert len(landed) > 1
+    assert all(chunk.byte_count <= 8192 for chunk in landed)
+
+
+def test_a_record_wider_than_a_chunk_is_refused_by_name(make: Make) -> None:
+    fill(lines=10)
+    capture = make(settings=CaptureSettings(version=1, max_chunk_bytes=64, decode_backoff_s=0))
+    run = new_run(capture)
+    cut = pipeline.pin(capture, run, deadline=soon())
+    try:
+        with pytest.raises(IngestError) as caught:
+            pipeline.extract_next(capture, run, LINES, deadline=soon())
+    finally:
+        capture.source.release_cut(cut)
+    assert caught.value.code is ReasonCode.SOURCE_CHUNK_OVERSIZE
+
+
+class StatesAnUnsignableTotal(postgresql.PostgresConnector):
+    """A figure no manifest can hold: found when it is read, not hours later at the seal."""
+
+    change: dict[str, object]
+
+    def control_totals(self, obj: ObjectName, cut: Cut) -> tuple[ControlTotal, ...]:
+        first, *rest = super().control_totals(obj, cut)
+        return (first.model_copy(update=self.change), *rest)
+
+
+@pytest.mark.parametrize(
+    "change", [{"currency": "inr"}, {"scale": 39}, {"ledger": "SIM\nGL"}, {"period": "x" * 257}]
+)
+def test_a_total_that_cannot_be_signed_is_refused_when_it_is_read(
+    make: Make, change: dict[str, object]
+) -> None:
+    fill(lines=5)
+    source = StatesAnUnsignableTotal(source_config())
+    source.change = change
+    capture = make(source=source)
+    run = new_run(capture)
+    cut = pipeline.pin(capture, run, deadline=soon())
+    try:
+        assert not pipeline.extract_next(capture, run, LINES, deadline=soon()).done
+        with pytest.raises(IngestError) as caught:
+            pipeline.extract_next(capture, run, LINES, deadline=soon())
+    finally:
+        source.release_cut(cut)
+    assert caught.value.code.value == "TOTAL_NOT_SIGNABLE"
+    assert caught.value.ids == {"object": LINES}
+    (batch,) = capture.store.batches(run)
+    assert capture.store.batch_end(run, batch.batch_key) is None
 
 
 def empty_close(ledger: SimLedger) -> PeriodStatus:

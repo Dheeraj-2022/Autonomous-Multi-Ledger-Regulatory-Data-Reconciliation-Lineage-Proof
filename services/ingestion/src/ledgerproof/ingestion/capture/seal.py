@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Final
 
 import pyarrow as pa
-from pydantic import TypeAdapter
 
 from ledgerproof.core.canonical import CanonicalValue, canonical_bytes, canonical_datetime_str
 from ledgerproof.ingestion.capture.chunks import (
@@ -34,7 +33,7 @@ from ledgerproof.ingestion.capture.chunks import (
     from_parquet,
     typed_table,
 )
-from ledgerproof.ingestion.capture.pipeline import Capture, batch_scope
+from ledgerproof.ingestion.capture.pipeline import Capture, batch_scope, signable_totals
 from ledgerproof.ingestion.connector.base import Cut
 from ledgerproof.ingestion.errors import IngestError, ReasonCode
 from ledgerproof.ingestion.proof.bundle import BundleRecord, ProofBundle
@@ -50,7 +49,6 @@ from ledgerproof.ingestion.proof.manifest import (
     SignedManifest,
     SigningKey,
     Software,
-    TotalFact,
     TypedFact,
     manifest_sha256,
     read_signed,
@@ -81,7 +79,6 @@ __all__ = [
 ]
 
 _HASH: Final = 32
-_TOTALS: Final = TypeAdapter(tuple[TotalFact, ...])
 
 
 @dataclass(frozen=True)
@@ -334,7 +331,7 @@ def _seal_batch(
         capture_log_sha256=_sha256(data),
         typed=TypedFact(decoder_version=decoders.pop(), logical_sha256=logical_sha256(tables)),
         completeness=proof.verdict.value,
-        control_totals=_TOTALS.validate_json(end.control_totals),
+        control_totals=signable_totals(end.control_totals, batch.object_name),
         quarantined=proof.quarantined,
     )
     return fact, BatchSeal(batch.batch_key, fact.capture_log_sha256, key, stored_log.version_id)

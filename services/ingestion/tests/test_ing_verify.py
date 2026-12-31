@@ -19,6 +19,7 @@ import jsonschema
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from pydantic import ValidationError
 from referencing import Registry, Resource
 
 from ledgerproof.core.canonical import canonical_bytes
@@ -246,6 +247,40 @@ def test_documents_match_their_json_schemas() -> None:
         jsonschema.validate(
             {**json.loads(manifest_bytes(signed.manifest)), "extra": 1}, manifest_schema
         )
+
+
+def signable(name: str) -> list[bool]:
+    """Whether the model and the JSON Schema each take ``name`` as a total's scope."""
+    schema = json.loads((SCHEMAS / "snapshot-manifest.v1.schema.json").read_text("utf-8"))
+    total = {
+        **batch_fact().control_totals[0].model_dump(mode="json"),
+        "legal_entity": name,
+        "ledger": name,
+        "period": name,
+    }
+    validator = jsonschema.Draft202012Validator({"$ref": "#/$defs/total", "$defs": schema["$defs"]})
+    try:
+        TotalFact.model_validate(total)
+    except ValidationError:
+        return [False, validator.is_valid(total)]
+    return [True, validator.is_valid(total)]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "SIM-ENT-A", "Société Générale Zürich", "मुंबई शाखा", "क्\u200dष", "東京支店", "x" * 256],
+)
+def test_a_total_may_be_about_any_name_a_source_has(name: str) -> None:
+    assert signable(name) == [True, True]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a\nb", "\x00", "a\x1b[31mb", "\x7f", "a\u202eb", "a\u200bb", "\ufeffa", "x" * 257],
+    ids=["newline", "nul", "escape", "delete", "bidi", "zero-width", "bom", "too long"],
+)
+def test_a_total_never_holds_text_that_hides_or_reorders_itself(name: str) -> None:
+    assert signable(name) == [False, False]
 
 
 @pytest.mark.parametrize(

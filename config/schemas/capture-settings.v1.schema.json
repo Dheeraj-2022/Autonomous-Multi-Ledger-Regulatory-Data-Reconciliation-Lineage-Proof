@@ -8,13 +8,13 @@
   "properties": {
     "version": { "const": 1 },
     "max_records_per_chunk": {
-      "description": "Records asked of the source per chunk, and the most a reply may hold.",
+      "description": "Records asked of the source per chunk, and the most a reply may hold. A connector may serve fewer.",
       "type": "integer",
       "minimum": 1,
       "maximum": 50000
     },
     "max_chunk_bytes": {
-      "description": "The most bytes one source reply may hold. 64 MiB is the framing limit.",
+      "description": "The most bytes asked of the source per chunk, and the most a reply may hold. 64 MiB is the framing limit.",
       "type": "integer",
       "minimum": 1,
       "maximum": 67108864

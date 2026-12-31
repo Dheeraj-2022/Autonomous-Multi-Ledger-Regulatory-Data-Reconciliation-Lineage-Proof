@@ -83,6 +83,11 @@
   },
   "$defs": {
     "text": { "type": "string", "pattern": "^[ -~]{1,256}$" },
+    "name": {
+      "description": "A name as the source holds it, in any script, possibly empty; no control character and none that hides or reorders text.",
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff\\ufff9-\\ufffb]{0,256}$"
+    },
     "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "positive": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
@@ -107,9 +112,9 @@
       "properties": {
         "total_name": { "enum": ["debit", "credit", "line_count"] },
         "independence": { "enum": ["LEDGER_BALANCE", "FILE_TRAILER", "SOURCE_AGGREGATE"] },
-        "legal_entity": { "$ref": "#/$defs/text" },
-        "ledger": { "$ref": "#/$defs/text" },
-        "period": { "$ref": "#/$defs/text" },
+        "legal_entity": { "$ref": "#/$defs/name" },
+        "ledger": { "$ref": "#/$defs/name" },
+        "period": { "$ref": "#/$defs/name" },
         "currency": { "oneOf": [{ "type": "string", "pattern": "^[A-Z]{3}$" }, { "type": "null" }] },
         "unscaled": {
           "description": "A decimal integer string: a total has no upper bound.",
